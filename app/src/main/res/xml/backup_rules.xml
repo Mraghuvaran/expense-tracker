@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Full-backup rules (used on API 29-30; minSdk is 29).
+  On API 31+ the system uses data_extraction_rules.xml instead.
+  Excludes everything that can carry raw financial PII:
+  Room DB (transactions), DataStore prefs (rules/flags), WorkManager
+  state (queued SMS sender/body payloads + work prefs).
+-->
+<full-backup-content>
+    <!-- Room: expenses.db (+ SQLite auxiliaries) -->
+    <exclude domain="database" path="expenses.db" />
+    <exclude domain="database" path="expenses.db-wal" />
+    <exclude domain="database" path="expenses.db-shm" />
+    <exclude domain="database" path="expenses.db-journal" />
+    <!-- WorkManager Room DB (+ auxiliaries): holds AiParseWorker inputData (raw SMS sender/body) -->
+    <exclude domain="database" path="androidx.work.workdb" />
+    <exclude domain="database" path="androidx.work.workdb-wal" />
+    <exclude domain="database" path="androidx.work.workdb-shm" />
+    <exclude domain="database" path="androidx.work.workdb-journal" />
+    <!-- DataStore (name "expense_prefs" -> files/datastore/expense_prefs.preferences_pb) -->
+    <exclude domain="file" path="datastore/expense_prefs.preferences_pb" />
+    <exclude domain="file" path="datastore/expense_prefs.preferences_pb.bak" />
+    <!-- WorkManager bookkeeping prefs (may snapshot work input state) -->
+    <exclude domain="sharedpref" path="androidx.work.util.preferences.xml" />
+</full-backup-content>

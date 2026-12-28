@@ -1,0 +1,6 @@
+[submodule "llamacpp"]
+	path = llamacpp
+	url = https://github.com/ggerganov/llama.cpp
+[submodule ".agent-skills/m3-skill"]
+	path = .agent-skills/m3-skill
+	url = https://github.com/abhixv/google-m3-expressive-design-skill.git

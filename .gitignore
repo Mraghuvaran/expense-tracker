@@ -1,0 +1,42 @@
+# Android / Gradle
+.gradle/
+build/
+*/build/
+.cxx/
+*/.cxx/
+local.properties
+captures/
+.externalNativeBuild/
+*.apk
+*.aab
+*.apklib
+
+# Signing secrets — never commit
+signing.properties
+*.jks
+*.keystore
+
+# Downloaded models (vocab files ship with llama.cpp upstream)
+*.gguf
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Local skill caches / scratch (project tooling, not source)
+.kotlin/
+app/.kotlin/
+
+# M3 skill visual reference library (650MB local-only image cache, indexed by references/visuals.md)
+.agents/skills/m3-expressive/visuals/
+
+# Python bytecode and local SMS mining scratch data (may contain personal SMS exports!)
+__pycache__/
+*.pyc
+tools/sms-rule-miner/work/
+
+# Environment / local secrets
+.env
+.env.*
+!.env.example

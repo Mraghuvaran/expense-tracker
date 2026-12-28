@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Unbleached warm newsprint, matching Compose's RisoPaper (#FFF5F1E8). -->
+    <color name="app_background">#FFF5F1E8</color>
+</resources>

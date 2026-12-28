@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Data-extraction rules (API 31+; this is what applies with targetSdk 35).
+  Mirrors backup_rules.xml: excludes everything that can carry raw
+  financial PII from both cloud backup (Drive) and device-to-device transfer.
+  Room DB (transactions), DataStore prefs, WorkManager state (queued SMS
+  sender/body payloads + work prefs).
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Room: expenses.db (+ SQLite auxiliaries) -->
+        <exclude domain="database" path="expenses.db" />
+        <exclude domain="database" path="expenses.db-wal" />
+        <exclude domain="database" path="expenses.db-shm" />
+        <exclude domain="database" path="expenses.db-journal" />
+        <!-- WorkManager Room DB (+ auxiliaries): holds AiParseWorker inputData (raw SMS sender/body) -->
+        <exclude domain="database" path="androidx.work.workdb" />
+        <exclude domain="database" path="androidx.work.workdb-wal" />
+        <exclude domain="database" path="androidx.work.workdb-shm" />
+        <exclude domain="database" path="androidx.work.workdb-journal" />
+        <!-- DataStore (name "expense_prefs" -> files/datastore/expense_prefs.preferences_pb) -->
+        <exclude domain="file" path="datastore/expense_prefs.preferences_pb" />
+        <exclude domain="file" path="datastore/expense_prefs.preferences_pb.bak" />
+        <!-- WorkManager bookkeeping prefs (may snapshot work input state) -->
+        <exclude domain="sharedpref" path="androidx.work.util.preferences.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Room: expenses.db (+ SQLite auxiliaries) -->
+        <exclude domain="database" path="expenses.db" />
+        <exclude domain="database" path="expenses.db-wal" />
+        <exclude domain="database" path="expenses.db-shm" />
+        <exclude domain="database" path="expenses.db-journal" />
+        <!-- WorkManager Room DB (+ auxiliaries): holds AiParseWorker inputData (raw SMS sender/body) -->
+        <exclude domain="database" path="androidx.work.workdb" />
+        <exclude domain="database" path="androidx.work.workdb-wal" />
+        <exclude domain="database" path="androidx.work.workdb-shm" />
+        <exclude domain="database" path="androidx.work.workdb-journal" />
+        <!-- DataStore (name "expense_prefs" -> files/datastore/expense_prefs.preferences_pb) -->
+        <exclude domain="file" path="datastore/expense_prefs.preferences_pb" />
+        <exclude domain="file" path="datastore/expense_prefs.preferences_pb.bak" />
+        <!-- WorkManager bookkeeping prefs (may snapshot work input state) -->
+        <exclude domain="sharedpref" path="androidx.work.util.preferences.xml" />
+    </device-transfer>
+</data-extraction-rules>
