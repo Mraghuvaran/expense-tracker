@@ -218,7 +218,7 @@ justification — never silently regress or half-migrate them toward stock M3.
     ≈320ms).
   - Verified on the emulator in light + dark (hero aura, serif eyebrow/amounts, CTAs, feed, Activity).
 - **Expressive pass (Sep 2026)** — Home re-tiered; all labeled "creative decision (not M3)", all
-  reduced-motion gated, verified on the S24 Ultra (`RZCX80GX0YL`) in light + dark:
+  reduced-motion gated, verified on physical Android hardware in light + dark:
   - **Hero superseded, deliberately.** The dashboard-hero (chart + flow tiles + week bars inside the
     card) is replaced by the number and one state line. Justification: M3 Expressive hero moments are
     brief and rare, and the 4× faster-spotting effect only holds while the focal number has no
@@ -425,7 +425,7 @@ Day-to-day: `./gradlew assembleDebug`, `./gradlew assembleRelease` (R8, must sta
 what ships), `./gradlew testDebugUnitTest`, `./gradlew :app:compileDebugKotlin` after structural edits.
 
 Full runbook — signing + `apksigner` verification, toolchain pins, the on-device model file, the test
-inventory, emulator/Android-MCP drive commands, the `RZCX80GX0YL` device, the S24 Ultra deploy paths,
+inventory, emulator/Android-MCP drive commands, physical device deploy paths,
 and the verification log — lives in **`docs/RUNBOOK.md`**. Read it before any build, test, signing or
 device-deploy work.
 
