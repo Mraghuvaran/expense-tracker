@@ -47,6 +47,10 @@ Then run:
 
 Your SMS inbox and financial transactions never leave your phone. See [PRIVACY_POLICY.md](PRIVACY_POLICY.md) for full details.
 
+## Support
+
+Minimalist Expenses is free and open-source. If it helps you, optional donations are welcome via UPI: `raghuvaranchowdary1@ybl`
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
