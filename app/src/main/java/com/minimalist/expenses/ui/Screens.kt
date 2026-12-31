@@ -559,7 +559,7 @@ private fun AddScreen(viewModel: ExpenseViewModel, isIncome: Boolean, onClose: (
                     .clip(CornerRisoChip)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = RisoInk)
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface)
             }
         }
 

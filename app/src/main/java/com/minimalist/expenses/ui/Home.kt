@@ -1522,23 +1522,36 @@ private fun WeekBars(last7: List<Long>) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                "LAST 7 DAYS",
+                "YOUR DAILY RHYTHM",
                 color = MaterialTheme.colorScheme.outline,
                 style = eyebrowStyle(),
                 fontWeight = FontWeight.Medium
             )
-            if (selectedIndex != null) {
-                Surface(
-                    shape = CornerExtraSmall,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+            Surface(
+                shape = PillCorner,
+                color = if (selectedIndex != null) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
+                    val activeIdx = selectedIndex ?: 6
                     Text(
-                        "${dayLabels[selectedIndex!!]} · ${formatRs(last7[selectedIndex!!])}",
-                        color = MaterialTheme.colorScheme.primary,
+                        "${dayLabels[activeIdx]} · ",
+                        color = if (selectedIndex != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                        style = TextStyle(fontFamily = AppFontFamily)
+                    )
+                    RollingRupeeText(
+                        targetMinor = last7.getOrElse(activeIdx) { 0L },
+                        color = if (selectedIndex != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        )
                     )
                 }
             }
@@ -1611,7 +1624,7 @@ private fun WeekBar(
     // color rides the effects spring (never overshoots).
     // Reduced motion: both snap (ITEM 4).
     val reducedMotion = LocalReducedMotion.current
-    val h = (8 + 26 * value.toFloat() / max.toFloat()).dp
+    val h = (10 + 36 * value.toFloat() / max.toFloat()).dp
     val animatedH by animateDpAsState(
         targetValue = h,
         animationSpec = if (reducedMotion) M3SnapDp else M3SpatialSpringDp,
@@ -1628,39 +1641,65 @@ private fun WeekBar(
         animationSpec = if (reducedMotion) M3SnapColor else M3EffectsSpringColor,
         label = "weekBarColor"
     )
+    val trackColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
+        animationSpec = if (reducedMotion) M3SnapColor else M3EffectsSpringColor,
+        label = "weekBarTrack"
+    )
+    val labelPillColor by animateColorAsState(
+        targetValue = if (selected || isToday) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = if (reducedMotion) M3SnapColor else M3EffectsSpringColor,
+        label = "weekBarLabelPill"
+    )
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val feedback = LocalFeedbackConfig.current
     Column(
         modifier = modifier
-            .clip(CornerExtraSmall)
+            .clip(PillCorner)
+            .background(trackColor)
             .combinedClickable(
-                onClick = onTap,
+                onClick = {
+                    performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                    onTap()
+                },
                 onLongClick = onHold,
                 onClickLabel = "Show amount",
                 onLongClickLabel = "Show week detail"
-            ),
+            )
+            .padding(vertical = 6.dp, horizontal = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp),
+                .height(48.dp),
             contentAlignment = Alignment.BottomCenter
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .width(18.dp)
                     .height(animatedH)
-                    .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                    .clip(PillCorner)
                     .background(animatedBar)
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            label,
-            color = if (selected || isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-            fontSize = 11.sp,
-            fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Normal,
-            style = TextStyle(fontFamily = AppFontFamily)
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(PillCorner)
+                .background(labelPillColor)
+                .padding(horizontal = if (selected || isToday) 7.dp else 2.dp, vertical = 2.dp)
+        ) {
+            Text(
+                label,
+                color = if (selected || isToday) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
+                fontSize = 10.sp,
+                fontWeight = if (selected || isToday) FontWeight.Bold else FontWeight.Medium,
+                style = TextStyle(fontFamily = AppFontFamily),
+                maxLines = 1
+            )
+        }
     }
 }
 

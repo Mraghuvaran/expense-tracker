@@ -1,5 +1,6 @@
 package com.minimalist.expenses.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
@@ -9,10 +10,13 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -29,6 +33,7 @@ import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +44,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -50,6 +56,10 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.minimalist.expenses.R
 import com.minimalist.expenses.data.Transaction
+import com.minimalist.expenses.data.formatRs
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 // =========================================================================
 // Material Design 3 (M3) Expressive Design Tokens
@@ -794,5 +804,170 @@ fun RisoHalftoneMeter(
                 maxDotRadius = 2.dp
             )
     )
+}
+
+// =========================================================================
+// Mintday Expressive Accents, Bento Tokens & Micro-Interaction Motion
+// =========================================================================
+
+val MintBentoLight = Color(0xFFD9F3BE)     // Soft lime-mint balance surface
+val SkyBentoLight = Color(0xFFD5E6FF)      // Soft periwinkle spending surface
+val PeachBentoLight = Color(0xFFFCE0CB)    // Soft apricot receipt/goal surface
+val MintPillActive = Color(0xFFD8F0C4)     // Soft mint active indicator pill
+val ForestBrand = Color(0xFF112A21)        // Deep forest primary ink/action
+val CobaltChart = Color(0xFF2E5BCC)        // Deep cobalt daily-rhythm bar
+val CobaltChartSoft = Color(0xFF6295F2)    // Medium cornflower sparkline/fill
+val BentoCorner = RoundedCornerShape(22.dp)
+val PillCorner = RoundedCornerShape(999.dp)
+
+/**
+ * Animated rolling Indian-rupee numeral (mintday Daily Rhythm / transfer roll).
+ * Snaps cleanly when reduced motion is enabled.
+ */
+@Composable
+fun RollingRupeeText(
+    targetMinor: Long,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    style: TextStyle = TextStyle(fontFamily = DisplayFontFamily, fontFeatureSettings = "tnum"),
+    prefix: String = "",
+    durationMs: Int = 360
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val clampedTarget = targetMinor.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+    val animatedMinor by animateIntAsState(
+        targetValue = clampedTarget,
+        animationSpec = if (reducedMotion) snap() else tween(durationMs, easing = FastOutSlowInEasing),
+        label = "rollingRupee"
+    )
+    val displayValue = if (reducedMotion) targetMinor else animatedMinor.toLong()
+    Text(
+        text = "$prefix${formatRs(displayValue)}",
+        color = color,
+        style = style,
+        modifier = modifier,
+        maxLines = 1
+    )
+}
+
+/**
+ * 10-segment vertical pill-block meter (mintday Monthly Plan style).
+ * Fills filled blocks smoothly and celebrates completion cleanly.
+ */
+@Composable
+fun SegmentedPillProgress(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    segments: Int = 10,
+    filledColor: Color = ForestBrand,
+    trackColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+    height: Dp = 20.dp
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val clamped = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = if (reducedMotion) M3SnapFloat else spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "segmentedPill"
+    )
+    Row(
+        modifier = modifier.fillMaxWidth().height(height),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        repeat(segments) { idx ->
+            val threshold = (idx + 0.5f) / segments
+            val active = animatedProgress >= threshold
+            val fillFrac = when {
+                animatedProgress >= (idx + 1f) / segments -> 1f
+                animatedProgress <= idx.toFloat() / segments -> 0f
+                else -> ((animatedProgress - idx.toFloat() / segments) * segments).coerceIn(0f, 1f)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(height)
+                    .clip(PillCorner)
+                    .background(if (active) filledColor else trackColor.copy(alpha = 0.45f + 0.35f * fillFrac))
+            )
+        }
+    }
+}
+
+/**
+ * Lightweight multi-color confetti micro-celebration burst (Canvas only, zero deps).
+ * Fires once each time [triggerKey] changes to a non-null/non-zero value.
+ */
+@Composable
+fun ConfettiBurst(
+    triggerKey: Any,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = LocalReducedMotion.current
+    if (reducedMotion) return
+    val progress = remember { Animatable(1f) }
+    val palette = remember {
+        listOf(
+            Color(0xFF2E5BCC),
+            Color(0xFF55B981),
+            Color(0xFFEBBC55),
+            Color(0xFFFF8A7A),
+            Color(0xFF6295F2)
+        )
+    }
+    LaunchedEffect(triggerKey) {
+        if (triggerKey == null || triggerKey == 0 || triggerKey == false) return@LaunchedEffect
+        progress.snapTo(0f)
+        progress.animateTo(1f, animationSpec = tween(720, easing = FastOutSlowInEasing))
+    }
+    if (progress.value >= 0.99f) return
+    Canvas(modifier = modifier.fillMaxWidth().height(56.dp)) {
+        val t = progress.value
+        val origin = Offset(size.width / 2f, size.height * 0.65f)
+        val count = 18
+        for (i in 0 until count) {
+            val angle = -PI * (0.12 + 0.76 * i / (count - 1).toDouble())
+            val radius = (24f + (i % 4) * 14f) * (1f - (1f - t) * (1f - t)) * 2.1f
+            val gravity = 28f * t * t
+            val cx = origin.x + (cos(angle) * radius).toFloat()
+            val cy = origin.y + (sin(angle) * radius).toFloat() + gravity
+            val alpha = (1f - t).coerceIn(0f, 1f)
+            drawCircle(
+                color = palette[i % palette.size].copy(alpha = alpha),
+                radius = 3.2.dp.toPx() * (1f - 0.35f * t),
+                center = Offset(cx, cy)
+            )
+        }
+    }
+}
+
+/**
+ * Perforated / scalloped paper-receipt bottom edge (mintday Transaction detail card).
+ */
+@Composable
+fun PerforatedReceiptEdge(
+    fillColor: Color,
+    modifier: Modifier = Modifier,
+    toothRadius: Dp = 6.dp
+) {
+    Canvas(modifier = modifier.fillMaxWidth().height(toothRadius * 2)) {
+        val r = toothRadius.toPx()
+        val count = (size.width / (r * 2)).toInt().coerceAtLeast(1)
+        val step = size.width / count
+        val path = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(size.width, 0f)
+            lineTo(size.width, r)
+            for (i in count - 1 downTo 0) {
+                val cx = i * step + step / 2f
+                quadraticTo(cx, r * 2.1f, i * step, r)
+            }
+            close()
+        }
+        drawPath(path = path, color = fillColor)
+    }
 }
 

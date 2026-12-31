@@ -377,10 +377,6 @@ private fun OnboardingSms(viewModel: ExpenseViewModel, onNext: () -> Unit, onSki
                 modifier = Modifier.fillMaxWidth(),
                 style = TextStyle(fontFamily = AppFontFamily)
             )
-            if (scanned) {
-                Spacer(modifier = Modifier.height(4.dp))
-                LimeButton("See what we found", onClick = onNext)
-            }
         }
         Spacer(modifier = Modifier.weight(1f))
         if (!smsEnabled) {
@@ -414,7 +410,7 @@ private fun OnboardingSuggest(viewModel: ExpenseViewModel, onFinished: () -> Uni
     Column(modifier = Modifier.fillMaxSize()) {
         Spacer(modifier = Modifier.height(72.dp))
         Text(
-            if (found > 0) "WE FOUND $found EXPENSES." else "A FRESH START.",
+            if (found > 0) "WE FOUND $found ENTRIES." else "A FRESH START.",
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.SemiBold,
             style = TextStyle(fontFamily = DisplayFontFamily, fontSize = 36.sp, lineHeight = 44.sp, letterSpacing = 0.sp)
