@@ -833,10 +833,15 @@ object SmsBackfill {
         options: ScanOptions
     ): SmsScanResult {
         val app = context.applicationContext
-        val available = ModelManager.modelReady(app)
+        val hasThx = ModelManager.hasThxModel(app)
+        val available = hasThx || ModelManager.modelReady(app)
         val decide: (suspend (String, String) -> LlmDecision)? =
             if (useAi && available) {
-                { body, sender -> adaptAiDecision(body, sender, ModelManager.activeModelFile(app).absolutePath) }
+                if (hasThx) {
+                    { body, sender -> adaptThxDecision(app, body, sender) }
+                } else {
+                    { body, sender -> adaptAiDecision(body, sender, ModelManager.activeModelFile(app).absolutePath) }
+                }
             } else null
         val r = try {
             resyncPaged(
@@ -868,6 +873,19 @@ object SmsBackfill {
             AccuracyAudit.write(app.getExternalFilesDir(null), contentSource(app, 0L), "debug")
         }
         return r.copy(aiUnavailable = useAi && !available)
+    }
+
+    /** Production adapter: THX-01 v2 ONNX decision engine to [LlmDecision]. Total, never throws. */
+    private suspend fun adaptThxDecision(context: Context, body: String, sender: String): LlmDecision {
+        return try {
+            when (val d = ModelSmsParser.decideWithThx(context, body, sender)) {
+                is AiDecision.Extract -> LlmDecision.Extract(d.parsed, d.signal)
+                AiDecision.Skip -> LlmDecision.Skip
+                is AiDecision.Error -> LlmDecision.Error
+            }
+        } catch (_: Exception) {
+            LlmDecision.Error
+        }
     }
 
     /** Production adapter: `ai/` verdicts to the data-side [LlmDecision] seam. Total, never throws. */

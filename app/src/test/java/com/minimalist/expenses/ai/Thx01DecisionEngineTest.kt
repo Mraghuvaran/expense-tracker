@@ -40,4 +40,30 @@ class Thx01DecisionEngineTest {
         assertFalse(otp.isSpend)
         assertEquals("UNKNOWN", otp.txnType)
     }
+
+    @Test
+    fun tokenizerPerformsBpeMergeAndPlacesExactMaskMarkers() {
+        val tok = ThxTokenizer.fromTables(
+            vocab = listOf("<pad>", "<eos>", "<bos>", "<unk>", "<mask>", "▁", "a", "b", "c", "ab", "abc", "<0xE2>"),
+            mergePairs = listOf(6 to 7, 9 to 8) // a+b -> ab, ab+c -> abc
+        )
+        val merged = tok.encode("abc")
+        assertEquals(1, merged.size)
+        assertEquals(10, merged[0]) // "abc"
+
+        val q = tok.buildSequence(
+            state = "abc",
+            qType = "choice",
+            instruction = "a",
+            renderedOptions = listOf("a", "b", "c"),
+            maxLen = 32,
+            headMaxLen = 24
+        )
+        assertEquals(2L, q.inputIds[0]) // BOS
+        assertEquals(3, q.markerPositions.size)
+        for (mp in q.markerPositions) {
+            assertEquals("markerPos must point to MASK token", 4L, q.inputIds[mp])
+        }
+        assertEquals(1L, q.inputIds[q.attentionMask.indexOfLast { it == 1L }]) // trailing EOS
+    }
 }

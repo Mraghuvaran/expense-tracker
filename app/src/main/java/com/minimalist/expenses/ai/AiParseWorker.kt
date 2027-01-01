@@ -38,10 +38,15 @@ class AiParseWorker(appContext: Context, params: WorkerParameters) :
             // Re-check the full gate (exists + MIN_BYTES floor): the file
             // could have changed between enqueue and this run. A truncated
             // file is never loaded for inference.
-            if (!ModelManager.isDownloaded(applicationContext)) return Result.success()
-            val decision = ModelSmsParser.decideWithAi(
-                body, sender, ModelManager.activeModelFile(applicationContext).absolutePath
-            )
+            val hasThx = ModelManager.hasThxModel(applicationContext)
+            if (!hasThx && !ModelManager.isDownloaded(applicationContext)) return Result.success()
+            val decision = if (hasThx) {
+                ModelSmsParser.decideWithThx(applicationContext, body, sender)
+            } else {
+                ModelSmsParser.decideWithAi(
+                    body, sender, ModelManager.activeModelFile(applicationContext).absolutePath
+                )
+            }
             val extract = decision as? ModelSmsParser.AiDecision.Extract ?: return Result.success()
             val parsed = extract.parsed
             val rules = ExpensePrefs(applicationContext).merchantRules.first()

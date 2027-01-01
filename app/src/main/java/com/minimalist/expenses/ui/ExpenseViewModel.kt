@@ -352,18 +352,19 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         aiDownloadJob = viewModelScope.launch {
             _aiDownload.value = 0L to -1L
             val app = context.applicationContext
-            // ModelManager touches the filesystem (mkdirs/delete/length); keep
-            // every one of those calls off the main thread.
-            var ok = withContext(Dispatchers.IO) { ModelManager.isDownloaded(app) }
+            // Prefer THX-01 v2 ONNX decision model (100% OOD real direction, 0% FPR, 88.2% 9-cat).
+            var ok = withContext(Dispatchers.IO) {
+                ModelManager.hasThxModel(app) || ModelManager.isDownloaded(app)
+            }
             if (!ok) {
                 ok = try {
-                    ModelManager.download(app) { done, total ->
+                    ModelManager.downloadThx(app) { done, total ->
                         _aiDownload.value = done to total
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.e("Expenses", "ai model setup failed: ${e.message}")
+                    Log.e("Expenses", "thx01 model setup failed: ${e.message}")
                     false
                 }
             }

@@ -26,15 +26,37 @@ import kotlin.math.exp
 object Thx01DecisionEngine {
 
     private const val EXPORT_LEN = 512
+    private const val HEAD_MAX_LEN = 256
     private const val K = 10
     private const val TEMP = 0.5f // calibrated on OOD holdout (metrics_thx01_v2.json)
 
     private val DIRECTIONS = listOf("debit", "credit", "not_a_transaction")
+    private const val DIRECTION_INS =
+        "Does this bank SMS confirm money left the account, money came into the account, " +
+            "or is it not a completed transaction?"
+    private val DIRECTION_OPTS = listOf(
+        "debit: money was debited, spent, paid, withdrawn or sent out of the account",
+        "credit: money was credited, received, refunded or paid into the account",
+        "not_a_transaction: OTP, promotional offer, statement, balance enquiry, request or future debit"
+    )
+
     private val CATEGORIES = listOf(
         "Food & Drink", "Groceries", "Transport", "Shopping",
         "Bills & Utilities", "Rent & Home", "Health", "Transfers", "Other"
     )
-    private val MODES = listOf("upi", "card", "atm", "auto_debit", "netbanking", "wallet", "unknown")
+    private const val CATEGORY_INS =
+        "Which expense category best matches this Indian debit transaction?"
+    private val CATEGORY_OPTS = listOf(
+        "Food & Drink: restaurants, cafes, Swiggy, Zomato, Dominos, food delivery or dining",
+        "Groceries: Blinkit, Zepto, BigBasket, DMart, Instamart, kirana or supermarket groceries",
+        "Transport: Uber, Ola, Rapido, fuel, petrol, metro, bus, train, IRCTC, FASTag or flights",
+        "Shopping: Amazon, Flipkart, Myntra, retail, clothes, electronics, movies or entertainment",
+        "Bills & Utilities: electricity, broadband, mobile recharge, DTH, gas, insurance or streaming subscriptions",
+        "Rent & Home: rent, landlord, society maintenance, plumber, electrician or home services",
+        "Health: pharmacy, Apollo, MedPlus, PharmEasy, hospital, clinic, doctor or lab tests",
+        "Transfers: person-to-person UPI, credit card bill payment, ATM cash withdrawal or bank transfer",
+        "Other: EMI, loan repayment, mutual fund SIP, education, courier or anything else"
+    )
 
     @Volatile
     private var ortEnv: OrtEnvironment? = null
@@ -141,26 +163,40 @@ object Thx01DecisionEngine {
             val sess = session ?: return null
             val tok = tokenizer ?: return null
 
-            val (dirIds, dirAtt) = tok.encodeWithSpecials(
-                listOf("direction debit credit not_a_transaction", body.take(400)),
-                EXPORT_LEN
+            val dirEnc = tok.buildSequence(
+                state = body.take(400),
+                qType = "choice",
+                instruction = DIRECTION_INS,
+                renderedOptions = DIRECTION_OPTS,
+                maxLen = EXPORT_LEN,
+                headMaxLen = HEAD_MAX_LEN
             )
-            val (catIds, catAtt) = tok.encodeWithSpecials(
-                listOf("category " + CATEGORIES.joinToString(" "), body.take(400)),
-                EXPORT_LEN
+            val catEnc = tok.buildSequence(
+                state = body.take(400),
+                qType = "choice",
+                instruction = CATEGORY_INS,
+                renderedOptions = CATEGORY_OPTS,
+                maxLen = EXPORT_LEN,
+                headMaxLen = HEAD_MAX_LEN
             )
 
             val idsFlat = LongArray(2 * EXPORT_LEN)
             val attFlat = LongArray(2 * EXPORT_LEN)
-            dirIds.copyInto(idsFlat, 0)
-            catIds.copyInto(idsFlat, EXPORT_LEN)
-            dirAtt.copyInto(attFlat, 0)
-            catAtt.copyInto(attFlat, EXPORT_LEN)
+            dirEnc.inputIds.copyInto(idsFlat, 0)
+            catEnc.inputIds.copyInto(idsFlat, EXPORT_LEN)
+            dirEnc.attentionMask.copyInto(attFlat, 0)
+            catEnc.attentionMask.copyInto(attFlat, EXPORT_LEN)
 
-            val posFlat = LongArray(2 * K) { i -> (i % K + 1).toLong() }
+            val posFlat = LongArray(2 * K) { 0L }
+            for (i in dirEnc.markerPositions.indices) {
+                if (i < K) posFlat[i] = dirEnc.markerPositions[i].toLong()
+            }
+            for (i in catEnc.markerPositions.indices) {
+                if (i < K) posFlat[K + i] = catEnc.markerPositions[i].toLong()
+            }
             val mask2d = arrayOf(
-                BooleanArray(K) { col -> col < 3 },
-                BooleanArray(K) { col -> col < 9 }
+                BooleanArray(K) { col -> col < dirEnc.markerPositions.size },
+                BooleanArray(K) { col -> col < catEnc.markerPositions.size }
             )
             val qtypeFlat = LongArray(2) { 0L }
 

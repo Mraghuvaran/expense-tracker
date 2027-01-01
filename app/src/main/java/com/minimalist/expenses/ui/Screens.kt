@@ -2254,8 +2254,10 @@ private fun AiParsingSection(viewModel: ExpenseViewModel) {
     val aiOn by viewModel.aiParsingEnabled.collectAsState()
     val aiDl by viewModel.aiDownload.collectAsState()
     var aiReady by remember { mutableStateOf(false) }
+    var thxReady by remember { mutableStateOf(false) }
     LaunchedEffect(aiDl) {
-        aiReady = withContext(Dispatchers.IO) { ModelManager.isDownloaded(context) }
+        thxReady = withContext(Dispatchers.IO) { ModelManager.hasThxModel(context) }
+        aiReady = thxReady || withContext(Dispatchers.IO) { ModelManager.isDownloaded(context) }
     }
 
     Row(
@@ -2273,8 +2275,11 @@ private fun AiParsingSection(viewModel: ExpenseViewModel) {
                 style = TextStyle(fontFamily = AppFontFamily)
             )
             Text(
-                if (aiReady) "Model reads tricky SMS first · regex validates each one"
-                else "Downloads a 200MB model once · stays on your phone",
+                when {
+                    thxReady -> "THX-01 v2 ONNX active · 3-task decision AI"
+                    aiReady -> "GGUF model ready · regex validates every amount"
+                    else -> "Downloads 310MB THX-01 v2 once · stays on your phone"
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 style = TextStyle(fontFamily = AppFontFamily)
