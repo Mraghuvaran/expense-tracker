@@ -105,11 +105,11 @@ private val RisoDarkColorScheme = darkColorScheme(
     surfaceContainerLowest = Color(0xFF080706),
     surfaceContainerLow = Color(0xFF141210),
     surfaceContainer = RisoDarkCard,             // Inverted print card (#1A1815)
-    surfaceContainerHigh = Color(0xFF221F1B),
-    surfaceContainerHighest = Color(0xFF2C2823),
-    outline = Color(0xFF6B6459),
-    outlineVariant = Color(0xFF332F2A),
-    onSurfaceVariant = Color(0xFFB5ADA0),
+    surfaceContainerHigh = Color(0xFF23201C),
+    surfaceContainerHighest = Color(0xFF2F2B25),
+    outline = Color(0xFF7D7568),                 // Crisp darkroom stone ink (legible 2px borders)
+    outlineVariant = Color(0xFF3A352E),
+    onSurfaceVariant = Color(0xFFBEB6A9),        // Lifted for WCAG AA >= 4.5 on High cards
     error = RisoExpense,                         // Fluorescent Expense Red
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFF5C150B),

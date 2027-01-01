@@ -569,6 +569,24 @@ val RisoSlate = Color(0xFF8A8578)           // Fluo Slate
 val RisoIncome = Color(0xFF00874A)          // Semantic positive income
 val RisoExpense = Color(0xFFD63A1E)         // Semantic expense/alert
 
+// --- 1b. Theme-Aware Riso Helpers (fixes invisible #1C1A17 ink on dark cards!) ---
+/**
+ * Border ink that adapts to light newsprint (`RisoInk` #1C1A17) and darkroom
+ * charcoal (`#7A7265` warm stone — crisp ~4:1 structural contrast on dark cards).
+ */
+@Composable
+fun risoStrokeColor(): Color = MaterialTheme.colorScheme.outline
+
+/** Hard offset plate shadow ink that stays tactile in both light and dark modes. */
+@Composable
+fun risoShadowColor(): Color = MaterialTheme.colorScheme.outline.copy(
+    alpha = if (MaterialTheme.colorScheme.background == RisoDarkPaper) 0.55f else 1f
+)
+
+/** Secondary micro-label ink matching the active paper substrate. */
+@Composable
+fun risoSoftInkColor(): Color = MaterialTheme.colorScheme.onSurfaceVariant
+
 // --- 2. Riso Structural Typography ---
 fun risoLabelStyle(color: Color = RisoInkSoft): TextStyle = TextStyle(
     fontFamily = AppFontFamily,
@@ -722,7 +740,7 @@ fun Modifier.risoHalftone(
 @Composable
 fun RisoRegistrationMark(
     modifier: Modifier = Modifier,
-    color: Color = RisoInk,
+    color: Color = risoStrokeColor(),
     size: Dp = 12.dp,
     sizeDp: Dp = size
 ) {
@@ -786,15 +804,16 @@ fun RisoHalftoneMeter(
     progress: Float,
     modifier: Modifier = Modifier,
     fillColor: Color = RisoPink,
-    trackColor: Color = RisoInk.copy(alpha = 0.15f),
-    dotSpacing: Dp = 5.dp
+    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    dotSpacing: Dp = 5.dp,
+    borderColor: Color = risoStrokeColor()
 ) {
     val clampedProgress = progress.coerceIn(0f, 1f)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(18.dp)
-            .risoBorder(width = 2.dp, color = RisoInk, radius = 4.dp)
+            .risoBorder(width = 2.dp, color = borderColor, radius = 4.dp)
             .clip(RoundedCornerShape(4.dp))
             .background(trackColor)
             .risoHalftone(
@@ -919,7 +938,7 @@ fun ConfettiBurst(
         )
     }
     LaunchedEffect(triggerKey) {
-        if (triggerKey == null || triggerKey == 0 || triggerKey == false) return@LaunchedEffect
+        if (triggerKey == null || triggerKey == 0) return@LaunchedEffect
         progress.snapTo(0f)
         progress.animateTo(1f, animationSpec = tween(720, easing = FastOutSlowInEasing))
     }

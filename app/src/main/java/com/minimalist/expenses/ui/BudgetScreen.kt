@@ -1,11 +1,12 @@
 package com.minimalist.expenses.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import java.util.Locale
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -20,14 +21,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Repeat
@@ -37,10 +37,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,7 +57,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -71,9 +74,21 @@ import com.minimalist.expenses.data.formatRs
 import com.minimalist.expenses.data.parseRupees
 import java.math.BigDecimal
 import java.util.Calendar
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private const val MAX_FLEX_CAPS = 2
+
+/**
+ * High-contrast accent ink for acid-yellow highlights: acid yellow glows on
+ * darkroom charcoal, while deep ochre keeps >= 5.5:1 contrast on newsprint.
+ */
+@Composable
+private fun risoAccentInk(): Color =
+    if (MaterialTheme.colorScheme.background == RisoDarkPaper) MaterialTheme.colorScheme.primary
+    else Color(0xFF6B4E00)
 
 @Composable
 fun BudgetScreen(
@@ -91,26 +106,27 @@ fun BudgetScreen(
     var capCat by remember { mutableStateOf<String?>(null) }
     var picker by remember { mutableStateOf(false) }
     var addSubDialog by remember { mutableStateOf(false) }
-    // Reduced-motion read for this tree (ITEM 4): springs below swap to snap.
+
     val reducedMotion = LocalReducedMotion.current
-    // Feel & Finish: one feedback vocabulary for the money tab (Budgets had
-    // zero haptics before this pass). Creative decision (not M3).
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val feedback = LocalFeedbackConfig.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
 
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
+    val accentInk = risoAccentInk()
     val spentMap = remember(byCat) { byCat.associate { it.category to it.total } }
 
     Column(
-        // Expressive pass (Sep 2026): the page gutter moved off the scroll
-        // container so the target band can run edge-to-edge like Home's hero;
-        // every section below re-applies the same 20dp rhythm.
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Top section header + clean >= 48dp INSIGHTS -> CTA
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -118,51 +134,82 @@ fun BudgetScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "BUDGETS & TARGETS",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = eyebrowStyle(),
-                fontWeight = FontWeight.Medium
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                RisoRegistrationMark(color = softInk, sizeDp = 14.dp)
+                Text(
+                    "BUDGETS & TARGETS",
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
+                )
+            }
             if (onOpenInsights != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = CornerRisoChip,
-                    border = BorderStroke(1.5.dp, RisoInk),
+                Box(
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .clickable { onOpenInsights() }
+                        .heightIn(min = 48.dp)
+                        .clip(CornerRisoChip)
+                        .clickable {
+                            performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                            onOpenInsights()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.5.dp, strokeColor),
+                        modifier = Modifier.risoHardShadow(
+                            offset = 2.dp,
+                            shadowColor = shadowColor,
+                            radius = 4.dp
+                        )
                     ) {
-                        Text(
-                            "INSIGHTS",
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            style = risoLabelStyle(MaterialTheme.colorScheme.onTertiaryContainer)
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = "Open Insights",
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.TrendingUp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "INSIGHTS",
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = risoLabelStyle(MaterialTheme.colorScheme.onTertiaryContainer)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open Insights",
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
 
-        // Total Monthly Target Card
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Total Monthly Target Hero Card
         Card(
             shape = CornerRisoCard,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-            border = BorderStroke(2.dp, RisoInk),
+            border = BorderStroke(2.dp, strokeColor),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp)
+                .risoHardShadow(
+                    offset = 4.dp,
+                    shadowColor = if (target > 0 && ov.spentMinor > target) MaterialTheme.colorScheme.error.copy(alpha = 0.7f) else shadowColor,
+                    radius = 6.dp
+                )
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -170,38 +217,189 @@ fun BudgetScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "TOTAL MONTHLY TARGET",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = risoLabelStyle(MaterialTheme.colorScheme.primary)
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RisoRegistrationMark(color = RisoInkSoft, sizeDp = 14.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        TextButton(
-                            onClick = { targetDialog = true },
-                            modifier = Modifier.heightIn(min = 40.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CornerRisoChip,
+                            border = BorderStroke(1.2.dp, strokeColor)
                         ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (target > 0) "EDIT" else "SET", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+                            Text(
+                                "MONTHLY TARGET",
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                style = risoLabelStyle(MaterialTheme.colorScheme.onPrimaryContainer),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        RisoRegistrationMark(color = softInk, sizeDp = 13.dp)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(CornerRisoChip)
+                            .clickable {
+                                performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                                targetDialog = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = CornerRisoChip,
+                            border = BorderStroke(1.5.dp, strokeColor)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Edit,
+                                    contentDescription = "Edit target",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    if (target > 0) "EDIT" else "SET",
+                                    style = risoLabelStyle(MaterialTheme.colorScheme.onSurface)
+                                )
+                            }
                         }
                     }
                 }
+
                 Spacer(modifier = Modifier.height(6.dp))
+
                 if (target > 0) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val numeralSp = fittedNumeralSp(
-                            availableWidthDp = maxWidth.value,
-                            glyphCount = formatRs(target).length
-                        )
+                    val ratio = (ov.spentMinor.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                    val pctUsed = ((ov.spentMinor.toDouble() / target.toDouble()) * 100.0).roundToInt()
+                    val isOverTarget = ov.spentMinor > target
+                    val statusTint = when {
+                        isOverTarget -> MaterialTheme.colorScheme.error
+                        ov.overPace -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.secondary
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                            val numeralSp = fittedNumeralSp(
+                                availableWidthDp = maxWidth.value,
+                                glyphCount = formatRs(target).length,
+                                minSp = 30f,
+                                maxSp = 48f
+                            )
+                            Text(
+                                formatRs(target),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = heroNumeralScaled(numeralSp),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            color = if (isOverTarget || ov.overPace)
+                                MaterialTheme.colorScheme.errorContainer
+                            else
+                                MaterialTheme.colorScheme.secondaryContainer,
+                            shape = CornerRisoChip,
+                            border = BorderStroke(1.2.dp, strokeColor),
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                Icon(
+                                    if (isOverTarget || ov.overPace) Icons.Rounded.Warning else Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (isOverTarget || ov.overPace)
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    else
+                                        MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    "$pctUsed%",
+                                    color = if (isOverTarget || ov.overPace)
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    else
+                                        MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    RisoHalftoneMeter(
+                        progress = ratio,
+                        fillColor = if (ov.overPace || isOverTarget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.risoBorder(width = 2.dp, color = strokeColor, radius = 4.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Crisp dual-column spent / left plate
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CornerRisoChip)
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .border(1.2.dp, strokeColor.copy(alpha = 0.55f), CornerRisoChip)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                "SPENT",
+                                color = softInk,
+                                style = risoLabelStyle(softInk)
+                            )
+                            Text(
+                                formatRs(ov.spentMinor),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = moneyStyle(),
+                                maxLines = 1
+                            )
+                        }
+                        val remaining = (target - ov.spentMinor).coerceAtLeast(0L)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                if (isOverTarget) "OVER BY" else "LEFT",
+                                color = statusTint,
+                                style = risoLabelStyle(statusTint)
+                            )
+                            Text(
+                                if (isOverTarget) formatRs(ov.spentMinor - target) else formatRs(remaining),
+                                color = if (isOverTarget) MaterialTheme.colorScheme.error else accentInk,
+                                style = moneyStyle(),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    val daysLeft = (ov.daysInMonth - ov.dayOfMonth).coerceAtLeast(0)
+                    if (!isOverTarget && daysLeft > 0) {
+                        val safePerDay = (target - ov.spentMinor) / daysLeft
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            formatRs(target),
-                            color = MaterialTheme.colorScheme.primary,
-                            style = heroNumeralScaled(numeralSp),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            "Safe pace: ${formatRs(safePerDay)}/day · $daysLeft day${if (daysLeft == 1) "" else "s"} left",
+                            color = softInk,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
                         )
                     }
                 } else {
@@ -212,126 +410,45 @@ fun BudgetScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-
-                if (target > 0) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    val ratio = (ov.spentMinor.toFloat() / target.toFloat()).coerceIn(0f, 1f)
-                    RisoHalftoneMeter(
-                        progress = ratio,
-                        fillColor = if (ov.overPace) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "${formatRs(ov.spentMinor)} spent",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
-                            style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
-                        )
-                        val remaining = (target - ov.spentMinor).coerceAtLeast(0L)
-                        Text(
-                            if (ov.spentMinor > target) "Over by ${formatRs(ov.spentMinor - target)}" else "${formatRs(remaining)} left",
-                            color = if (ov.spentMinor > target) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     RisoHalftoneMeter(
                         progress = 0f,
                         fillColor = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        modifier = Modifier.risoBorder(width = 2.dp, color = strokeColor, radius = 4.dp)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        "One number powers pace.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "One monthly number powers your pace curve and safe daily spend.",
+                        color = softInk,
                         fontSize = 13.sp,
                         style = TextStyle(fontFamily = AppFontFamily)
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                            targetDialog = true
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = RisoInk
+                        ),
+                        border = BorderStroke(2.dp, RisoInk),
+                        shape = CornerRisoCard,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .risoHardShadow(offset = 3.dp, shadowColor = shadowColor, radius = 6.dp)
+                    ) {
+                        Text("SET MONTHLY TARGET", style = risoLabelStyle(RisoInk))
+                    }
                 }
             }
         }
 
-        // Everything below the band is body content: one padded column so the
-        // 20dp gutter is declared once instead of on every section.
+        // Body content below the target band
         Column(modifier = Modifier.padding(horizontal = 20.dp)) {
-        Spacer(modifier = Modifier.height(24.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "CATEGORY FLEX CAPS",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant)
-            )
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = CornerRisoChip,
-                border = BorderStroke(1.5.dp, RisoInk)
-            ) {
-                Text(
-                    "${budgets.size} / $MAX_FLEX_CAPS SET",
-                    color = MaterialTheme.colorScheme.primary,
-                    style = risoLabelStyle(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            "Cap up to 2 key categories to keep flexible expenses under tight control.",
-            color = MaterialTheme.colorScheme.outline,
-            fontSize = 13.sp,
-            style = TextStyle(fontFamily = AppFontFamily)
-        )
-        Spacer(modifier = Modifier.height(14.dp))
-
-        budgets.forEach { b ->
-            val spent = spentMap[b.category] ?: 0L
-            CapCard(
-                category = b.category,
-                spent = spent,
-                cap = b.monthlyCapMinor,
-                dayOfMonth = ov.dayOfMonth,
-                daysInMonth = ov.daysInMonth,
-                onEdit = { capCat = b.category }
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-
-        if (budgets.size < MAX_FLEX_CAPS) {
-            Button(
-                onClick = { picker = true },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface),
-                border = BorderStroke(2.dp, RisoInk),
-                shape = CornerRisoCard,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .risoHardShadow(offset = 3.dp, shadowColor = RisoInk, radius = 6.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add Cap", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("ADD CATEGORY CAP", style = risoLabelStyle(MaterialTheme.colorScheme.onSurface))
-            }
-        }
-
-        // Category Spend Breakdown
-        val totalCatSpent = remember(byCat) { byCat.sumOf { it.total } }
-        val maxCatSpent = remember(byCat) {
-            (byCat.maxOfOrNull { it.total } ?: 0L).coerceAtLeast(1L)
-        }
-        if (byCat.isNotEmpty() && totalCatSpent > 0) {
             Spacer(modifier = Modifier.height(24.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -339,281 +456,474 @@ fun BudgetScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "SPEND BREAKDOWN",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant)
+                    "CATEGORY FLEX CAPS",
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
                 )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = CornerRisoChip,
+                    border = BorderStroke(1.5.dp, strokeColor)
+                ) {
+                    Text(
+                        "${budgets.size} / $MAX_FLEX_CAPS SET",
+                        color = accentInk,
+                        style = risoLabelStyle(accentInk),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Cap up to 2 key categories to keep flexible expenses under tight control.",
+                color = softInk,
+                fontSize = 13.sp,
+                style = TextStyle(fontFamily = AppFontFamily)
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            budgets.forEach { b ->
+                val spent = spentMap[b.category] ?: 0L
+                CapCard(
+                    category = b.category,
+                    spent = spent,
+                    cap = b.monthlyCapMinor,
+                    dayOfMonth = ov.dayOfMonth,
+                    daysInMonth = ov.daysInMonth,
+                    onEdit = {
+                        performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                        capCat = b.category
+                    }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (budgets.size < MAX_FLEX_CAPS) {
+                Button(
+                    onClick = {
+                        performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                        picker = true
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    border = BorderStroke(2.dp, strokeColor),
+                    shape = CornerRisoCard,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .risoHardShadow(offset = 3.dp, shadowColor = shadowColor, radius = 6.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = "Add Cap",
+                        tint = accentInk,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        "ADD CATEGORY CAP",
+                        style = risoLabelStyle(MaterialTheme.colorScheme.onSurface)
+                    )
+                }
+            }
+
+            // Category Spend Breakdown
+            val totalCatSpent = remember(byCat) { byCat.sumOf { it.total } }
+            val maxCatSpent = remember(byCat) {
+                (byCat.maxOfOrNull { it.total } ?: 0L).coerceAtLeast(1L)
+            }
+            if (byCat.isNotEmpty() && totalCatSpent > 0) {
+                Spacer(modifier = Modifier.height(26.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "SPEND BREAKDOWN",
+                        color = softInk,
+                        style = risoLabelStyle(softInk)
+                    )
+                    Text(
+                        "${byCat.size} CATEGORIES · ${formatRs(totalCatSpent)}",
+                        color = softInk,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Card(
+                    shape = CornerRisoCard,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(2.dp, strokeColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        // Crisp Risograph stacked proportion bar with ink plate dividers
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(14.dp)
+                                .clip(CornerRisoChip)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .border(1.5.dp, strokeColor, CornerRisoChip)
+                        ) {
+                            byCat.forEachIndexed { idx, item ->
+                                val weight = (item.total.toFloat() / totalCatSpent.toFloat()).coerceAtLeast(0.02f)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(weight)
+                                        .fillMaxHeight()
+                                        .background(categoryColor(item.category))
+                                )
+                                if (idx < byCat.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.5.dp)
+                                            .fillMaxHeight()
+                                            .background(strokeColor)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        byCat.forEachIndexed { index, item ->
+                            val pct = ((item.total.toDouble() / totalCatSpent.toDouble()) * 100).roundToInt()
+                            val cap = budgets.firstOrNull { it.category == item.category }?.monthlyCapMinor
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .clip(CornerRisoChip)
+                                    .clickable(enabled = onOpenCategoryHistory != null) {
+                                        performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                                        onOpenCategoryHistory?.invoke(item.category)
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                MerchantTile(category = item.category, sizeDp = 38)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            item.category,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = TextStyle(fontFamily = AppFontFamily),
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (cap != null && cap > 0) {
+                                            val over = item.total > cap
+                                            Surface(
+                                                color = if (over) MaterialTheme.colorScheme.errorContainer
+                                                else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                shape = CornerRisoChip,
+                                                border = BorderStroke(1.dp, if (over) MaterialTheme.colorScheme.error else strokeColor.copy(alpha = 0.5f))
+                                            ) {
+                                                Text(
+                                                    if (over) "OVER CAP" else "CAP ${formatRs(cap)}",
+                                                    color = if (over) MaterialTheme.colorScheme.onErrorContainer else softInk,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum"),
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    // Per-row magnitude bar with print border
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(CornerRisoChip)
+                                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                            .border(1.dp, strokeColor.copy(alpha = 0.35f), CornerRisoChip)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(
+                                                    (item.total.toFloat() / maxCatSpent.toFloat())
+                                                        .coerceIn(0.03f, 1f)
+                                                )
+                                                .fillMaxHeight()
+                                                .clip(CornerRisoChip)
+                                                .background(categoryColor(item.category))
+                                                .border(1.dp, strokeColor.copy(alpha = 0.6f), CornerRisoChip)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        formatRs(item.total),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        style = moneyStyle(),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        "$pct%",
+                                        color = softInk,
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        style = TextStyle(
+                                            fontFamily = AppFontFamily,
+                                            letterSpacing = 0.4.sp,
+                                            fontFeatureSettings = "tnum"
+                                        )
+                                    )
+                                }
+                                if (onOpenCategoryHistory != null) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "View activity",
+                                        tint = softInk,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            if (index < byCat.lastIndex) {
+                                HorizontalDivider(
+                                    color = strokeColor.copy(alpha = 0.22f),
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fixed Commitments & Recurring Bills
+            Spacer(modifier = Modifier.height(26.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    "${byCat.size} categories",
-                    color = MaterialTheme.colorScheme.outline,
-                    fontSize = 11.sp,
-                    style = TextStyle(fontFamily = AppFontFamily)
+                    "RECURRING BILLS & SUBS",
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
+                )
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CornerRisoChip)
+                        .clickable {
+                            performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                            addSubDialog = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.5.dp, strokeColor)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = "Add bill",
+                                tint = accentInk,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                "ADD BILL",
+                                color = accentInk,
+                                style = risoLabelStyle(accentInk)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (totalRecurring > 0) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    "Total commitments: ${formatRs(totalRecurring)} / mo · ${recurringBills.size} active",
+                    color = softInk,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
 
-            Card(
-                shape = CornerRisoCard,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                border = BorderStroke(2.dp, RisoInk),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    // Segmented multi-color proportion bar
+            if (recurringBills.isEmpty()) {
+                Card(
+                    shape = CornerRisoCard,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(2.dp, strokeColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .risoHardShadow(offset = 3.dp, shadowColor = shadowColor, radius = 6.dp)
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(CornerFull)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        byCat.forEach { item ->
-                            val weight = (item.total.toFloat() / totalCatSpent.toFloat()).coerceAtLeast(0.01f)
-                            Box(
-                                modifier = Modifier
-                                    .weight(weight)
-                                    .fillMaxHeight()
-                                    .background(categoryColor(item.category))
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CornerRisoChip)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                .border(1.5.dp, strokeColor, CornerRisoChip),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Repeat,
+                                contentDescription = null,
+                                tint = softInk,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "NO RECURRING BILLS YET",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = risoLabelStyle(MaterialTheme.colorScheme.onSurface)
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                "Add monthly subscriptions or rent to project fixed commitments.",
+                                color = softInk,
+                                fontSize = 12.sp,
+                                style = TextStyle(fontFamily = AppFontFamily)
                             )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    byCat.forEachIndexed { index, item ->
-                        val pct = ((item.total.toDouble() / totalCatSpent.toDouble()) * 100).toInt()
-                        val cap = budgets.firstOrNull { it.category == item.category }?.monthlyCapMinor
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clip(CornerSmall)
-                                .clickable(enabled = onOpenCategoryHistory != null) {
-                                    onOpenCategoryHistory?.invoke(item.category)
-                                }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MerchantTile(category = item.category, sizeDp = 36)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    item.category,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = TextStyle(fontFamily = AppFontFamily)
-                                )
-                                if (cap != null && cap > 0) {
-                                    val over = item.total > cap
+                }
+            } else {
+                Card(
+                    shape = CornerRisoCard,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(2.dp, strokeColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        DueRhythmRail(bills = recurringBills, reducedMotion = reducedMotion)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider(color = strokeColor.copy(alpha = 0.25f))
+                        recurringBills.forEachIndexed { index, bill ->
+                            val daysUntil = ((bill.nextDueDateMillis - System.currentTimeMillis()) / (24L * 3600 * 1000)).toInt()
+                            val dueText = when {
+                                daysUntil < 0 -> "Overdue"
+                                daysUntil == 0 -> "Due today"
+                                daysUntil == 1 -> "Due tomorrow"
+                                else -> "Due in $daysUntil days"
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                MerchantTile(category = bill.category, sizeDp = 40)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            bill.name,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            style = TextStyle(fontFamily = AppFontFamily),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (!bill.isAutoDetected) {
+                                            Surface(
+                                                shape = CornerRisoChip,
+                                                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                border = BorderStroke(1.dp, strokeColor.copy(alpha = 0.6f))
+                                            ) {
+                                                Text(
+                                                    "CUSTOM",
+                                                    color = softInk,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.5.sp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        if (over) "Over cap ${formatRs(cap)}" else "Cap ${formatRs(cap)}",
-                                        color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
-                                        fontSize = 11.sp,
+                                        "$dueText · ${bill.category}",
+                                        color = if (daysUntil in 0..3) MaterialTheme.colorScheme.error else softInk,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (daysUntil in 0..3) FontWeight.SemiBold else FontWeight.Normal,
                                         style = TextStyle(fontFamily = AppFontFamily)
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                // Per-row share track: a magnitude cue that makes
-                                // the breakdown comparable at a glance, which the
-                                // single top strip could not do. Shape + the % text
-                                // both carry the value, never the hue alone.
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(CornerFull)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(
-                                                (item.total.toFloat() / maxCatSpent.toFloat())
-                                                    .coerceIn(0f, 1f)
-                                            )
-                                            .height(4.dp)
-                                            .clip(CornerFull)
-                                            .background(categoryColor(item.category))
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    formatRs(item.total),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = moneyStyle(),
-                                    maxLines = 1
-                                )
-                                Text(
-                                    "$pct%",
-                                    color = MaterialTheme.colorScheme.outline,
-                                    // From M3: label small (11sp / 16sp / 0.5sp, Medium).
-                                    fontSize = 11.sp,
-                                    lineHeight = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.5.sp, fontFeatureSettings = "tnum")
-                                )
-                            }
-                            if (onOpenCategoryHistory != null) {
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = "View activity",
-                                    tint = MaterialTheme.colorScheme.outline,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        if (index < byCat.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), modifier = Modifier.padding(vertical = 2.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fixed Commitments & Recurring Bills
-        Spacer(modifier = Modifier.height(24.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "RECURRING BILLS & SUBS",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = eyebrowStyle(),
-                fontWeight = FontWeight.Medium
-            )
-            TextButton(
-                onClick = { addSubDialog = true },
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Add", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add bill", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        if (totalRecurring > 0) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                "Total commitments: ${formatRs(totalRecurring)} / mo · ${recurringBills.size} active",
-                color = MaterialTheme.colorScheme.outline,
-                fontSize = 13.sp,
-                style = TextStyle(fontFamily = AppFontFamily)
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        if (recurringBills.isEmpty()) {
-            Card(
-                shape = CornerLarge,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Repeat, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(24.dp))
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        "No recurring bills yet. Add monthly subscriptions or bills to project your fixed commitments.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                        style = TextStyle(fontFamily = AppFontFamily)
-                    )
-                }
-            }
-        } else {
-            // §36.2 due-rhythm rail (ITEM 3): one month rail above the list
-            // so the rail owns containment; rows below go de-carded.
-            DueRhythmRail(bills = recurringBills, reducedMotion = reducedMotion)
-            Spacer(modifier = Modifier.height(6.dp))
-            recurringBills.forEachIndexed { index, bill ->
-                val daysUntil = ((bill.nextDueDateMillis - System.currentTimeMillis()) / (24L * 3600 * 1000)).toInt()
-                val dueText = when {
-                    daysUntil < 0 -> "Overdue"
-                    daysUntil == 0 -> "Due today"
-                    daysUntil == 1 -> "Due tomorrow"
-                    else -> "Due in $daysUntil days"
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    MerchantTile(category = bill.category, sizeDp = 40)
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                bill.name,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = TextStyle(fontFamily = AppFontFamily),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!bill.isAutoDetected) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Surface(
-                                    shape = CornerFull,
-                                    color = MaterialTheme.colorScheme.surfaceContainer,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                ) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
                                     Text(
-                                        "Custom",
-                                        color = MaterialTheme.colorScheme.outline,
-                                        // From M3: label small (11sp / 16sp / 0.5sp, Medium).
-                                        fontSize = 11.sp,
-                                        lineHeight = 16.sp,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                        style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.5.sp)
+                                        formatRs(bill.amountMinor) + "/mo",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        style = moneyStyle(),
+                                        maxLines = 1
                                     )
+                                    if (!bill.isAutoDetected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .heightIn(min = 36.dp)
+                                                .clip(CornerRisoChip)
+                                                .clickable {
+                                                    performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                                                    viewModel.deleteCustomSubscription(bill.id)
+                                                }
+                                                .padding(horizontal = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "REMOVE",
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = risoLabelStyle(MaterialTheme.colorScheme.error)
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
-                        Text(
-                            "$dueText · ${bill.category}",
-                            color = if (daysUntil in 0..3) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            style = TextStyle(fontFamily = AppFontFamily)
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            formatRs(bill.amountMinor) + "/mo",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
-                        )
-                        if (!bill.isAutoDetected) {
-                            TextButton(
-                                onClick = { viewModel.deleteCustomSubscription(bill.id) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Remove", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                            if (index < recurringBills.lastIndex) {
+                                HorizontalDivider(color = strokeColor.copy(alpha = 0.22f))
                             }
                         }
                     }
                 }
-                if (index < recurringBills.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                }
             }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(28.dp))
         }
     }
 
@@ -664,21 +974,26 @@ fun BudgetScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = CornerRisoCard,
             modifier = Modifier
-                .border(2.dp, RisoInk, CornerRisoCard)
-                .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
+                .border(2.dp, strokeColor, CornerRisoCard)
+                .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
             title = {
                 Text(
                     "CAP WHICH CATEGORY?",
                     color = MaterialTheme.colorScheme.onSurface,
-                    style = risoTitleStyle()
+                    style = risoTitleStyle(color = MaterialTheme.colorScheme.onSurface)
                 )
             },
             text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (options.isEmpty()) {
                         Text(
                             "Every expense category already has a cap.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = softInk,
                             fontSize = 14.sp,
                             style = TextStyle(fontFamily = AppFontFamily)
                         )
@@ -687,17 +1002,18 @@ fun BudgetScreen(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             shape = CornerRisoChip,
-                            border = BorderStroke(1.5.dp, RisoInk),
+                            border = BorderStroke(1.5.dp, strokeColor),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable {
+                                    performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
                                     picker = false
                                     capCat = cat
                                 }
-                                .padding(vertical = 4.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 MerchantTile(category = cat, sizeDp = 34)
@@ -705,7 +1021,14 @@ fun BudgetScreen(
                                 Text(
                                     cat.uppercase(Locale.getDefault()),
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    style = risoLabelStyle(MaterialTheme.colorScheme.onSurface)
+                                    style = risoLabelStyle(MaterialTheme.colorScheme.onSurface),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = softInk,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -714,8 +1037,11 @@ fun BudgetScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { picker = false }) {
-                    Text("CANCEL", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+                TextButton(
+                    onClick = { picker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("CANCEL", style = risoLabelStyle(softInk))
                 }
             }
         )
@@ -724,17 +1050,8 @@ fun BudgetScreen(
 
 @Composable
 private fun DueRhythmRail(bills: List<RecurringBill>, reducedMotion: Boolean) {
-    // §36.2 Financial Pulse as a due-rhythm rail (ITEM 3): a single
-    // month-rail of 30 dots plotted by due day, read display-only from the
-    // existing recurringBills flow (nextDueDateMillis). Dot size follows
-    // amount tertiles (6/8/10dp); status rides hue + icon + label, never
-    // color alone (§19): tertiary = upcoming, error = due within 3 days
-    // (warning icon + count in the header — a 6dp dot can't carry a legible
-    // glyph), onSurfaceVariant stone = past/overdue. Empty days are faint
-    // 4dp outlineVariant track dots. Single pulse on mount only; static
-    // when reduced motion (ITEM 4).
-    // My design decision (not in M3): 30 slots, day 31 clamped into slot
-    // 30; shared days keep the most urgent bill, sized by the largest.
+    val strokeColor = risoStrokeColor()
+    val softInk = risoSoftInkColor()
     val now = System.currentTimeMillis()
     val slots = remember(bills, now) {
         val arr = arrayOfNulls<Pair<Int, Long>>(30)
@@ -759,9 +1076,9 @@ private fun DueRhythmRail(bills: List<RecurringBill>, reducedMotion: Boolean) {
         val lo = sortedAmounts[(sortedAmounts.size / 3).coerceAtMost(sortedAmounts.lastIndex)]
         val hi = sortedAmounts[(2 * sortedAmounts.size / 3).coerceAtMost(sortedAmounts.lastIndex)]
         return when {
-            amount <= lo -> 6.dp
-            amount <= hi -> 8.dp
-            else -> 10.dp
+            amount <= lo -> 7.dp
+            amount <= hi -> 9.dp
+            else -> 12.dp
         }
     }
     val urgentCount = slots.count { it != null && it.first in 0..3 }
@@ -780,7 +1097,7 @@ private fun DueRhythmRail(bills: List<RecurringBill>, reducedMotion: Boolean) {
                 contentDescription = "Bills due rhythm: " +
                     "${bills.size} bills this month" +
                     if (urgentCount > 0) ", $urgentCount due within 3 days" else ""
-                role = androidx.compose.ui.semantics.Role.Image
+                role = Role.Image
             }
     ) {
         Row(
@@ -790,58 +1107,78 @@ private fun DueRhythmRail(bills: List<RecurringBill>, reducedMotion: Boolean) {
         ) {
             Text(
                 "DUE RHYTHM",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = eyebrowStyle(),
-                fontWeight = FontWeight.Medium
+                color = softInk,
+                style = risoLabelStyle(softInk)
             )
             if (urgentCount > 0) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        "$urgentCount due soon",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
-                    )
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = CornerRisoChip,
+                    border = BorderStroke(1.dp, strokeColor)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            "$urgentCount DUE SOON",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                        )
+                    }
                 }
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .height(20.dp),
+            contentAlignment = Alignment.Center
         ) {
-            slots.forEach { dot ->
-                if (dot == null) {
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp)
-                            .clip(CornerFull)
-                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                    )
-                } else {
-                    val (daysUntil, amount) = dot
-                    val tint = when {
-                        daysUntil < 0 -> MaterialTheme.colorScheme.outline
-                        daysUntil <= 3 -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.tertiary
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(strokeColor.copy(alpha = 0.25f))
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                slots.forEach { dot ->
+                    if (dot == null) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.5.dp)
+                                .clip(CornerFull)
+                                .background(strokeColor.copy(alpha = 0.35f))
+                        )
+                    } else {
+                        val (daysUntil, amount) = dot
+                        val tint = when {
+                            daysUntil < 0 -> softInk
+                            daysUntil <= 3 -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.tertiary
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(dotSize(amount))
+                                .clip(CornerFull)
+                                .background(tint)
+                                .border(1.dp, strokeColor, CornerFull)
+                        )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(dotSize(amount))
-                            .clip(CornerFull)
-                            .background(tint)
-                    )
                 }
             }
         }
@@ -851,15 +1188,24 @@ private fun DueRhythmRail(bills: List<RecurringBill>, reducedMotion: Boolean) {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                "1",
-                color = MaterialTheme.colorScheme.outline,
-                fontSize = 11.sp,
+                "DAY 1",
+                color = softInk,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+            )
+            Text(
+                "15",
+                color = softInk,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
                 style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
             )
             Text(
                 "30",
-                color = MaterialTheme.colorScheme.outline,
-                fontSize = 11.sp,
+                color = softInk,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
                 style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
             )
         }
@@ -875,24 +1221,32 @@ private fun CapCard(
     daysInMonth: Int = 30,
     onEdit: () -> Unit
 ) {
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
+    val accentInk = risoAccentInk()
+
     val ratio = if (cap > 0) (spent.toFloat() / cap.toFloat()).coerceIn(0f, 1f) else 0f
+    val pct = if (cap > 0) ((spent.toDouble() / cap.toDouble()) * 100.0).roundToInt() else 0
     val isOver = spent > cap
+    val isNear = !isOver && ratio > 0.8f
     val progressColor = when {
         isOver -> MaterialTheme.colorScheme.error
-        // My design decision (not in M3): M3 publishes no warning role, so
-        // the near-cap tier rides tertiary — a role pair that keeps >= 3:1
-        // in both themes, unlike a static yellow (illegible on light paper).
-        ratio > 0.8f -> MaterialTheme.colorScheme.tertiary
+        isNear -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
     }
 
     Card(
         shape = CornerRisoCard,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = BorderStroke(2.dp, RisoInk),
+        border = BorderStroke(2.dp, strokeColor),
         modifier = Modifier
             .fillMaxWidth()
-            .risoHardShadow(offset = 4.dp, shadowColor = if (isOver) RisoExpense else RisoInk, radius = 6.dp)
+            .risoHardShadow(
+                offset = 4.dp,
+                shadowColor = if (isOver) MaterialTheme.colorScheme.error.copy(alpha = 0.72f) else shadowColor,
+                radius = 6.dp
+            )
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -900,32 +1254,80 @@ private fun CapCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    MerchantTile(category = category, sizeDp = 40)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    MerchantTile(category = category, sizeDp = 42)
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
                             category,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 16.sp,
-                            lineHeight = 24.sp,
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
                             fontWeight = FontWeight.Bold,
                             style = TextStyle(fontFamily = AppFontFamily),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            "CAP ${formatRs(cap)}",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant)
-                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "CAP ${formatRs(cap)}",
+                                color = softInk,
+                                style = risoLabelStyle(softInk)
+                            )
+                            Surface(
+                                color = when {
+                                    isOver -> MaterialTheme.colorScheme.errorContainer
+                                    isNear -> MaterialTheme.colorScheme.tertiaryContainer
+                                    else -> MaterialTheme.colorScheme.secondaryContainer
+                                },
+                                shape = CornerRisoChip,
+                                border = BorderStroke(1.dp, strokeColor)
+                            ) {
+                                Text(
+                                    when {
+                                        isOver -> "OVER · $pct%"
+                                        isNear -> "NEAR · $pct%"
+                                        else -> "OK · $pct%"
+                                    },
+                                    color = when {
+                                        isOver -> MaterialTheme.colorScheme.onErrorContainer
+                                        isNear -> MaterialTheme.colorScheme.onTertiaryContainer
+                                        else -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    },
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                 }
-                TextButton(
-                    onClick = onEdit,
-                    modifier = Modifier.heightIn(min = 40.dp)
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CornerRisoChip)
+                        .clickable { onEdit() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("EDIT", style = risoLabelStyle(MaterialTheme.colorScheme.primary))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.2.dp, strokeColor)
+                    ) {
+                        Text(
+                            "EDIT",
+                            style = risoLabelStyle(MaterialTheme.colorScheme.onSurface),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
 
@@ -933,9 +1335,10 @@ private fun CapCard(
             RisoHalftoneMeter(
                 progress = ratio,
                 fillColor = progressColor,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                trackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                modifier = Modifier.risoBorder(width = 2.dp, color = strokeColor, radius = 4.dp)
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -943,47 +1346,81 @@ private fun CapCard(
             ) {
                 Text(
                     "${formatRs(spent)} spent",
-                    color = if (isOver) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isOver) MaterialTheme.colorScheme.error else softInk,
                     fontSize = 13.sp,
+                    fontWeight = if (isOver) FontWeight.SemiBold else FontWeight.Medium,
                     style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
                 )
                 if (isOver) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                        Icon(
+                            Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(14.dp)
+                        )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             "${formatRs(spent - cap)} over",
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
                         )
                     }
                 } else {
                     Text(
                         "${formatRs(cap - spent)} remaining",
-                        color = MaterialTheme.colorScheme.primary,
+                        color = accentInk,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
                     )
                 }
             }
+
             if (!isOver && spent > 0L && dayOfMonth in 2 until daysInMonth && cap > 0L) {
                 val dailyRate = spent.toDouble() / dayOfMonth.toDouble()
                 val projectedTotal = (dailyRate * daysInMonth).toLong()
                 val daysToCap = ((cap - spent).toDouble() / dailyRate)
-                val breachDay = dayOfMonth + kotlin.math.ceil(daysToCap).toInt()
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    if (breachDay in (dayOfMonth + 1)..daysInMonth)
-                        "At current pace, hits cap around day $breachDay (est. ${formatRs(projectedTotal)})"
-                    else
-                        "On track to finish around ${formatRs(projectedTotal)}",
-                    color = if (breachDay in (dayOfMonth + 1)..daysInMonth) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp,
-                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
-                )
+                val breachDay = dayOfMonth + ceil(daysToCap).toInt()
+                val willBreach = breachDay in (dayOfMonth + 1)..daysInMonth
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CornerRisoChip)
+                        .background(
+                            if (willBreach) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                            else MaterialTheme.colorScheme.surfaceContainer
+                        )
+                        .border(
+                            1.dp,
+                            if (willBreach) MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                            else strokeColor.copy(alpha = 0.45f),
+                            CornerRisoChip
+                        )
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        if (willBreach) Icons.Rounded.Warning else Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = if (willBreach) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (willBreach)
+                            "At current pace, hits cap ~day $breachDay (est. ${formatRs(projectedTotal)})"
+                        else
+                            "On track to finish around ${formatRs(projectedTotal)}",
+                        color = if (willBreach) MaterialTheme.colorScheme.onErrorContainer else softInk,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                    )
+                }
             }
         }
     }
@@ -991,6 +1428,9 @@ private fun CapCard(
 
 @Composable
 internal fun CapDialog(category: String, initial: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
     var text by remember {
         mutableStateOf(
             if (initial > 0) BigDecimal.valueOf(initial, 2).toPlainString() else ""
@@ -1002,20 +1442,20 @@ internal fun CapDialog(category: String, initial: Long, onDismiss: () -> Unit, o
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = CornerRisoCard,
         modifier = Modifier
-            .border(2.dp, RisoInk, CornerRisoCard)
-            .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
+            .border(2.dp, strokeColor, CornerRisoCard)
+            .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
         title = {
             Text(
                 "CAP · ${category.uppercase(Locale.getDefault())}",
                 color = MaterialTheme.colorScheme.onSurface,
-                style = risoTitleStyle()
+                style = risoTitleStyle(color = MaterialTheme.colorScheme.onSurface)
             )
         },
         text = {
             Column {
                 Text(
                     "Set monthly spending limit for this category. Enter 0 to remove.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = softInk,
                     fontSize = 13.sp,
                     style = TextStyle(fontFamily = AppFontFamily)
                 )
@@ -1058,7 +1498,9 @@ internal fun CapDialog(category: String, initial: Long, onDismiss: () -> Unit, o
                     Spacer(modifier = Modifier.height(10.dp))
                     TextButton(
                         onClick = { onSave(0L) },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("REMOVE THIS CAP", style = risoLabelStyle(MaterialTheme.colorScheme.error))
                     }
@@ -1074,20 +1516,32 @@ internal fun CapDialog(category: String, initial: Long, onDismiss: () -> Unit, o
                 enabled = !inputError,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    disabledContentColor = MaterialTheme.colorScheme.outline
+                    contentColor = RisoInk,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    disabledContentColor = softInk
                 ),
-                border = BorderStroke(2.dp, RisoInk),
+                border = BorderStroke(2.dp, if (!inputError) RisoInk else strokeColor.copy(alpha = 0.5f)),
                 shape = CornerRisoCard,
-                modifier = Modifier.risoHardShadow(offset = 2.dp, shadowColor = RisoInk, radius = 6.dp)
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .risoHardShadow(
+                        offset = if (!inputError) 2.dp else 0.dp,
+                        shadowColor = shadowColor,
+                        radius = 6.dp
+                    )
             ) {
-                Text("SAVE CAP", style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary))
+                Text(
+                    "SAVE CAP",
+                    style = risoLabelStyle(if (!inputError) RisoInk else softInk)
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CANCEL", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("CANCEL", style = risoLabelStyle(softInk))
             }
         }
     )
@@ -1098,9 +1552,15 @@ private fun AddSubscriptionDialog(
     onDismiss: () -> Unit,
     onSave: (name: String, amountMinor: Long, category: String) -> Unit
 ) {
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
     var name by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Bills & Utilities") }
+    val subCategories = remember {
+        Categories.EXPENSE.filter { it != Categories.TRANSFER }
+    }
     val inputError = name.isBlank() || amountText.isBlank() || parseRupees(amountText) == null
 
     AlertDialog(
@@ -1108,24 +1568,23 @@ private fun AddSubscriptionDialog(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = CornerRisoCard,
         modifier = Modifier
-            .border(2.dp, RisoInk, CornerRisoCard)
-            .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
+            .border(2.dp, strokeColor, CornerRisoCard)
+            .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
         title = {
             Text(
                 "ADD RECURRING BILL",
                 color = MaterialTheme.colorScheme.onSurface,
-                style = risoTitleStyle()
+                style = risoTitleStyle(color = MaterialTheme.colorScheme.onSurface)
             )
         },
         text = {
             Column {
                 Text(
-                    "Service or Bill Name",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    style = TextStyle(fontFamily = AppFontFamily)
+                    "SERVICE OR BILL NAME",
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -1138,23 +1597,80 @@ private fun AddSubscriptionDialog(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    "Monthly Amount (₹)",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    style = TextStyle(fontFamily = AppFontFamily)
+                    "MONTHLY AMOUNT (₹)",
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter { c -> c.isDigit() || c == '.' } },
                     placeholder = { Text("e.g. 649", color = MaterialTheme.colorScheme.outline, fontSize = 16.sp) },
-                    textStyle = TextStyle(fontFamily = DisplayFontFamily, color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+                    textStyle = TextStyle(
+                        fontFamily = DisplayFontFamily,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    ),
                     singleLine = true,
                     shape = CornerRisoChip,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     colors = fieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    "CATEGORY",
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    subCategories.forEach { cat ->
+                        val selected = cat == category
+                        FilterChip(
+                            selected = selected,
+                            onClick = { category = cat },
+                            shape = CornerRisoChip,
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            } else null,
+                            label = {
+                                Text(
+                                    cat,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = RisoInk,
+                                selectedLeadingIconColor = RisoInk
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = strokeColor,
+                                selectedBorderColor = RisoInk,
+                                borderWidth = 1.2.dp
+                            )
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1168,20 +1684,32 @@ private fun AddSubscriptionDialog(
                 enabled = !inputError,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    disabledContentColor = MaterialTheme.colorScheme.outline
+                    contentColor = RisoInk,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    disabledContentColor = softInk
                 ),
-                border = BorderStroke(2.dp, RisoInk),
+                border = BorderStroke(2.dp, if (!inputError) RisoInk else strokeColor.copy(alpha = 0.5f)),
                 shape = CornerRisoCard,
-                modifier = Modifier.risoHardShadow(offset = 2.dp, shadowColor = RisoInk, radius = 6.dp)
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .risoHardShadow(
+                        offset = if (!inputError) 2.dp else 0.dp,
+                        shadowColor = shadowColor,
+                        radius = 6.dp
+                    )
             ) {
-                Text("ADD BILL", style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary))
+                Text(
+                    "ADD BILL",
+                    style = risoLabelStyle(if (!inputError) RisoInk else softInk)
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CANCEL", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("CANCEL", style = risoLabelStyle(softInk))
             }
         }
     )

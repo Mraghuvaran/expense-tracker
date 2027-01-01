@@ -1,5 +1,11 @@
 package com.minimalist.expenses.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -7,6 +13,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,14 +32,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -149,78 +161,105 @@ fun HistoryContent(
     // zero haptics before). Creative decision (not M3).
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val feedback = LocalFeedbackConfig.current
+    val reducedMotion = LocalReducedMotion.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
+    val searchInteraction = remember { MutableInteractionSource() }
+    val searchFocused by searchInteraction.collectIsFocusedAsState()
+    val syncAngle = if (isScanning && !reducedMotion) {
+        val infinite = rememberInfiniteTransition(label = "resyncSpin")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "resyncAngle"
+        ).value
+    } else 0f
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp)
-    ) {
-        Spacer(modifier = Modifier.height(16.dp))
+    // Full-bleed outer column so sticky DaySeparator headers align with Home.kt
+    // (DaySeparator owns its own 20dp horizontal inset) and horizontal filter chips
+    // scroll cleanly edge-to-edge without hard clipping inside a page gutter.
+    Column(modifier = Modifier.fillMaxSize()) {
+        Spacer(modifier = Modifier.height(14.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            RisoRegistrationMark(color = softInk, sizeDp = 12.dp)
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 "ACTIVITY & HISTORY",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = eyebrowStyle(),
-                fontWeight = FontWeight.Medium,
+                color = softInk,
+                style = risoLabelStyle(softInk),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(
-                onClick = { showResyncDialog = true },
-                enabled = !isScanning,
-                // From M3 (buttons.md §10): icon buttons keep a 48x48dp target
-                // even when the icon itself is small.
-                modifier = Modifier.size(48.dp)
+            Surface(
+                color = if (isScanning) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                shape = CornerRisoChip,
+                border = BorderStroke(1.5.dp, if (isScanning) MaterialTheme.colorScheme.primary else strokeColor),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = !isScanning) {
+                        performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                        showResyncDialog = true
+                    }
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Sync,
-                    contentDescription = "Re-sync SMS",
-                    tint = if (isScanning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            if (reviewCount > 0 && onOpenReview != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                    shape = CornerFull,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
-                    // From M3: every touch target holds 48dp — the pill's text
-                    // padding alone is ~24dp tall, so pin the minimum here
-                    // (the header row is CenterVertically aligned).
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clickable(onClick = onOpenReview)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Sync,
+                        contentDescription = "Re-sync SMS",
+                        tint = if (isScanning) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .rotate(syncAngle)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        "${reviewCount} TO REVIEW →",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = eyebrowStyle(),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        if (isScanning) "SYNCING" else "RE-SYNC",
+                        style = risoLabelStyle(
+                            if (isScanning) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1
                     )
                 }
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         if (showResyncDialog) {
+            val aiDefault = state.aiParsingEnabled
             AlertDialog(
                 onDismissRequest = { showResyncDialog = false },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = CornerRisoCard,
                 modifier = Modifier
-                    .border(2.dp, RisoInk, CornerRisoCard)
-                    .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
+                    .border(2.dp, strokeColor, CornerRisoCard)
+                    .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
                 title = {
-                    Text(
-                        "RE-SYNC & NORMALIZE",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = risoTitleStyle()
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RisoRegistrationMark(color = softInk, sizeDp = 12.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "RE-SYNC & NORMALIZE",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = risoTitleStyle(MaterialTheme.colorScheme.onSurface)
+                        )
+                    }
                 },
                 text = {
                     Column {
@@ -228,19 +267,21 @@ fun HistoryContent(
                             "Re-analyze SMS inbox to extract clean merchant and bank source tags (e.g. Swiggy · HDFC, Wakefit · ICICI), replacing raw phone numbers.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
+                            lineHeight = 19.sp,
                             style = TextStyle(fontFamily = AppFontFamily)
                         )
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Smart Regex Option
+                        // Fast Regex Option
                         Card(
                             shape = CornerRisoCard,
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            border = BorderStroke(2.dp, RisoInk),
+                            border = BorderStroke(if (!aiDefault) 2.dp else 1.5.dp, if (!aiDefault) strokeColor else strokeColor.copy(alpha = 0.7f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .risoHardShadow(offset = 2.dp, shadowColor = RisoInk, radius = 6.dp)
+                                .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 6.dp)
                                 .clickable {
+                                    performHaptic(haptics, HapticKind.CONFIRM, feedback.hapticsEnabled)
                                     showResyncDialog = false
                                     onResync(false) { res ->
                                         resyncResult = res
@@ -248,50 +289,86 @@ fun HistoryContent(
                                 }
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    // From M3 (foundations.md, icons): icons, not
-                                    // emoji, carry meaning — the bolt reads at any
-                                    // font scale where ⚡ would not.
-                                    Icon(
-                                        imageVector = Icons.Rounded.Bolt,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        "Smart Regex & Bank Matcher (Instant)",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        style = TextStyle(fontFamily = AppFontFamily)
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CornerRisoChip)
+                                            .background(MaterialTheme.colorScheme.primaryContainer)
+                                            .border(1.5.dp, strokeColor, CornerRisoChip),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bolt,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Fast Regex & Bank Matcher",
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            style = TextStyle(fontFamily = AppFontFamily)
+                                        )
+                                        Text(
+                                            "INSTANT · DETERMINISTIC",
+                                            color = softInk,
+                                            style = risoLabelStyle(softInk)
+                                        )
+                                    }
+                                    if (!aiDefault) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = CornerRisoChip,
+                                            border = BorderStroke(1.dp, strokeColor)
+                                        ) {
+                                            Text(
+                                                "FAST",
+                                                style = risoLabelStyle(MaterialTheme.colorScheme.onPrimaryContainer),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    "Detects bank accounts, filters out dispute numbers, and attaches bank source tags.",
+                                    "Detects bank accounts, filters out dispute numbers, and attaches bank source tags in milliseconds.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
+                                    lineHeight = 17.sp,
                                     style = TextStyle(fontFamily = AppFontFamily)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                        // On-Device AI Option
-                        // ITEM AI-UI: when AI parsing is on, this is the
-                        // default/emphasized path — primary border plus a
-                        // DEFAULT eyebrow (icon + words, never color alone).
-                        val aiDefault = state.aiParsingEnabled
+                        // THX-01 v2 / On-Device AI Option
                         Card(
                             shape = CornerRisoCard,
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            border = BorderStroke(2.dp, RisoInk),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (aiDefault) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            border = BorderStroke(
+                                2.dp,
+                                if (aiDefault) MaterialTheme.colorScheme.primary else strokeColor
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .risoHardShadow(offset = 2.dp, shadowColor = RisoInk, radius = 6.dp)
+                                .risoHardShadow(
+                                    offset = 3.dp,
+                                    shadowColor = if (aiDefault) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else shadowColor,
+                                    radius = 6.dp
+                                )
                                 .clickable {
+                                    performHaptic(haptics, HapticKind.CONFIRM, feedback.hapticsEnabled)
                                     showResyncDialog = false
                                     onResync(true) { res ->
                                         resyncResult = res
@@ -300,36 +377,48 @@ fun HistoryContent(
                                 }
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
-                                if (aiDefault) {
-                                    Text(
-                                        "DEFAULT · AI PARSING IS ON",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        style = risoLabelStyle(MaterialTheme.colorScheme.primary)
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CornerRisoChip)
+                                            .background(MaterialTheme.colorScheme.tertiaryContainer)
+                                            .border(1.5.dp, strokeColor, CornerRisoChip),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SmartToy,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "THX-01 v2 / On-Device AI",
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            style = TextStyle(fontFamily = AppFontFamily)
+                                        )
+                                        Text(
+                                            if (aiDefault) "DEFAULT · AI PARSING ON" else "LOCAL LLM · GBNF CONSTRAINED",
+                                            color = if (aiDefault) MaterialTheme.colorScheme.onTertiaryContainer else softInk,
+                                            style = risoLabelStyle(
+                                                if (aiDefault) MaterialTheme.colorScheme.onTertiaryContainer else softInk
+                                            )
+                                        )
+                                    }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "On-Device AI Deep Analysis",
-                                        color = RisoViolet,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        style = TextStyle(fontFamily = AppFontFamily),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.SmartToy,
-                                        contentDescription = null,
-                                        tint = RisoViolet,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    "Evaluates ambiguous SMS using local FunctionGemma LLM with GBNF constrained decoding.",
+                                    "Evaluates ambiguous SMS locally using THX-01 v2 ONNX (or FunctionGemma fallback with GBNF constrained decoding). Zero cloud calls.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
+                                    lineHeight = 17.sp,
                                     style = TextStyle(fontFamily = AppFontFamily)
                                 )
                             }
@@ -338,8 +427,11 @@ fun HistoryContent(
                 },
                 confirmButton = {},
                 dismissButton = {
-                    TextButton(onClick = { showResyncDialog = false }) {
-                        Text("CANCEL", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+                    TextButton(
+                        onClick = { showResyncDialog = false },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("CANCEL", style = risoLabelStyle(softInk))
                     }
                 }
             )
@@ -353,20 +445,21 @@ fun HistoryContent(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = CornerRisoCard,
                 modifier = Modifier
-                    .border(2.dp, RisoInk, CornerRisoCard)
-                    .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
+                    .border(2.dp, strokeColor, CornerRisoCard)
+                    .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
                 title = {
                     Text(
                         "AI MODEL NEEDED",
                         color = MaterialTheme.colorScheme.onSurface,
-                        style = risoTitleStyle()
+                        style = risoTitleStyle(MaterialTheme.colorScheme.onSurface)
                     )
                 },
                 text = {
                     Text(
-                        "${resyncResult!!.message}\n\nThe AI pass needs the on-device model (one ~200MB download, stays on your phone). Get it in More → AI parsing, or use instant regex instead.",
+                        "${resyncResult!!.message}\n\nThe AI pass needs the on-device model (stays on your phone). Get it in More → AI parsing, or use instant regex instead.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp,
+                        lineHeight = 20.sp,
                         style = TextStyle(fontFamily = AppFontFamily)
                     )
                 },
@@ -381,20 +474,26 @@ fun HistoryContent(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        border = BorderStroke(2.dp, RisoInk),
-                        shape = CornerRisoCard
+                        border = BorderStroke(2.dp, strokeColor),
+                        shape = CornerRisoCard,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 6.dp)
                     ) {
                         Text("OPEN AI SETTINGS", style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
-                        showAiDownloadPrompt = false
-                        onResync(false) { res ->
-                            resyncResult = res
-                        }
-                    }) {
-                        Text("USE REGEX INSTEAD", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+                    TextButton(
+                        onClick = {
+                            showAiDownloadPrompt = false
+                            onResync(false) { res ->
+                                resyncResult = res
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("USE REGEX", style = risoLabelStyle(softInk))
                     }
                 }
             )
@@ -407,16 +506,36 @@ fun HistoryContent(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     shape = CornerRisoCard,
                     modifier = Modifier
-                        .border(2.dp, RisoInk, CornerRisoCard)
-                        .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
-                    title = { Text("RE-SYNC RESULT", color = MaterialTheme.colorScheme.onSurface, style = risoTitleStyle()) },
-                    text = { Text(res.message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp) },
+                        .border(2.dp, strokeColor, CornerRisoCard)
+                        .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
+                    title = {
+                        Text(
+                            "RE-SYNC RESULT",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = risoTitleStyle(MaterialTheme.colorScheme.onSurface)
+                        )
+                    },
+                    text = {
+                        Text(
+                            res.message,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            style = TextStyle(fontFamily = AppFontFamily)
+                        )
+                    },
                     confirmButton = {
                         Button(
                             onClick = { resyncResult = null },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                            border = BorderStroke(2.dp, RisoInk),
-                            shape = CornerRisoCard
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            border = BorderStroke(2.dp, strokeColor),
+                            shape = CornerRisoCard,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 6.dp)
                         ) {
                             Text("OK", style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary))
                         }
@@ -425,18 +544,16 @@ fun HistoryContent(
             }
         }
 
-        // From M3 (input.md, Search): the contained style is recommended — a
-        // persistent filled container (surface container high, 56dp) with a
-        // leading search icon and a trailing clear affordance. The container
-        // keeps the same shape focused and unfocused; the caret carries the
-        // primary accent. Field borders/fieldColors() stay on the dialogs.
+        // From M3 (input.md, Search): contained style — persistent filled
+        // container (surfaceContainerHigh, 56dp), crisp primary focus ring.
         TextField(
             value = query,
             onValueChange = onQueryChange,
+            interactionSource = searchInteraction,
             placeholder = {
                 Text(
                     "Search merchant, category",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = softInk,
                     fontSize = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -444,12 +561,22 @@ fun HistoryContent(
                 )
             },
             leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = "Search",
+                    tint = if (searchFocused) MaterialTheme.colorScheme.primary else softInk,
+                    modifier = Modifier.size(20.dp)
+                )
             },
             trailingIcon = {
                 if (query.isNotBlank()) {
                     IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Clear",
+                            tint = softInk,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             },
@@ -468,8 +595,18 @@ fun HistoryContent(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .border(2.dp, RisoInk, CornerRisoCard)
-                .risoHardShadow(offset = 3.dp, shadowColor = RisoInk, radius = 6.dp)
+                .padding(horizontal = 20.dp)
+                .heightIn(min = 56.dp)
+                .risoHardShadow(
+                    offset = if (searchFocused) 3.dp else 2.dp,
+                    shadowColor = if (searchFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f) else shadowColor,
+                    radius = 6.dp
+                )
+                .border(
+                    width = 2.dp,
+                    color = if (searchFocused) MaterialTheme.colorScheme.primary else strokeColor,
+                    shape = CornerRisoCard
+                )
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -477,13 +614,25 @@ fun HistoryContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             filterOptions.forEach { opt ->
                 val isSelected = selectedCategoryFilter == opt
-                val badgeCount = if (opt == "Needs Review") reviewCount else null
+                val isReviewChip = opt == "Needs Review"
+                val badgeCount = if (isReviewChip) reviewCount else null
                 val label = if (badgeCount != null && badgeCount > 0) "$opt ($badgeCount)" else opt
+                val selContainer = if (isReviewChip && reviewCount > 0) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                }
+                val selContent = if (isReviewChip && reviewCount > 0) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                }
                 FilterChip(
                     selected = isSelected,
                     onClick = {
@@ -498,7 +647,7 @@ fun HistoryContent(
                             lineHeight = 16.sp,
                             maxLines = 1,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.5.sp)
+                            style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.3.sp)
                         )
                     },
                     leadingIcon = if (isSelected) {
@@ -506,53 +655,117 @@ fun HistoryContent(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     } else null,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color.Transparent,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        selectedContainerColor = selContainer,
+                        selectedLabelColor = selContent,
+                        selectedLeadingIconColor = selContent
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isSelected,
-                        borderColor = RisoInk,
-                        selectedBorderColor = RisoInk,
-                        borderWidth = 1.5.dp
+                        borderColor = strokeColor.copy(alpha = 0.65f),
+                        selectedBorderColor = strokeColor,
+                        borderWidth = 1.5.dp,
+                        selectedBorderWidth = 2.dp
                     )
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+
+        // Summary total strip: tabular Fraunces total + clean count + review pill (>=48dp)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = CornerRisoCard,
+            border = BorderStroke(1.5.dp, strokeColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
         ) {
-            Text(
-                "${filtered.size} transaction${if (filtered.size == 1) "" else "s"}",
-                color = MaterialTheme.colorScheme.outline,
-                fontSize = 12.sp,
-                style = TextStyle(fontFamily = AppFontFamily)
-            )
-            if (totalSpend > 0) {
-                val prefix = if (selectedCategoryFilter == "Income") "Total +" else "Total "
-                val color = if (selectedCategoryFilter == "Income") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
-                // Money speaks in the product's own voice (Fraunces tabular)
-                // so the filtered total matches the feed rows and bands.
-                Text(
-                    "$prefix${formatRs(totalSpend)}",
-                    color = color,
-                    style = moneyStyle()
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = if (reviewCount > 0 && onOpenReview != null) 8.dp else 14.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "${filtered.size} ${if (filtered.size == 1) "ENTRY" else "ENTRIES"}" +
+                            if (selectedCategoryFilter != "All") " · ${selectedCategoryFilter.uppercase(Locale.getDefault())}" else "",
+                        color = softInk,
+                        style = risoLabelStyle(softInk),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    if (totalSpend > 0) {
+                        val prefix = if (selectedCategoryFilter == "Income") "+" else ""
+                        val totalColor = if (selectedCategoryFilter == "Income") {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                        Text(
+                            "$prefix${formatRs(totalSpend)}",
+                            color = totalColor,
+                            style = risoNumStyle(20.sp, totalColor),
+                            maxLines = 1
+                        )
+                    } else {
+                        Text(
+                            "₹0",
+                            color = softInk,
+                            style = risoNumStyle(20.sp, softInk),
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (reviewCount > 0 && onOpenReview != null) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.5.dp, strokeColor),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 4.dp)
+                            .clickable {
+                                performHaptic(haptics, HapticKind.TICK, feedback.hapticsEnabled)
+                                onOpenReview()
+                            }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                "$reviewCount TO REVIEW",
+                                style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary),
+                                maxLines = 1
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
-        Spacer(modifier = Modifier.height(4.dp))
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         val dayGroups = remember(filtered) {
             filtered.groupBy { startOfDay(it.timestamp) }
@@ -562,12 +775,13 @@ fun HistoryContent(
             if (filtered.isEmpty()) {
                 item {
                     Card(
-                        shape = CornerLargeIncreased,
+                        shape = CornerRisoCard,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(2.dp, strokeColor),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp)
+                            .padding(horizontal = 20.dp, vertical = 20.dp)
+                            .risoHardShadow(offset = 3.dp, shadowColor = shadowColor, radius = 6.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -578,8 +792,9 @@ fun HistoryContent(
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .clip(CornerFull)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                    .clip(CornerRisoChip)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .border(1.5.dp, strokeColor, CornerRisoChip),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -604,6 +819,7 @@ fun HistoryContent(
                                 else "Manual expenses, income, and bank SMS will appear here.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 13.sp,
+                                lineHeight = 19.sp,
                                 style = TextStyle(fontFamily = AppFontFamily),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
@@ -618,9 +834,13 @@ fun HistoryContent(
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = MaterialTheme.colorScheme.onPrimary
                                     ),
-                                    shape = CornerFull
+                                    border = BorderStroke(2.dp, strokeColor),
+                                    shape = CornerRisoCard,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 6.dp)
                                 ) {
-                                    Text("Clear filters", style = buttonLabelStyle())
+                                    Text("CLEAR FILTERS", style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary))
                                 }
                             }
                         }
@@ -651,9 +871,13 @@ fun HistoryContent(
                                 } else null
                             )
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.padding(horizontal = 20.dp)
+                        )
                     }
                 }
+                item { Spacer(modifier = Modifier.height(24.dp)) }
             }
         }
     }
@@ -690,39 +914,61 @@ fun HistoryContent(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = CornerRisoCard,
             modifier = Modifier
-                .border(2.dp, RisoInk, CornerRisoCard)
-                .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
+                .border(2.dp, strokeColor, CornerRisoCard)
+                .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
             title = {
                 Text(
                     "DELETE THIS ENTRY?",
                     color = MaterialTheme.colorScheme.onSurface,
-                    style = risoTitleStyle()
+                    style = risoTitleStyle(MaterialTheme.colorScheme.onSurface)
                 )
             },
             text = {
-                Text(
-                    "${tx.note.ifBlank { tx.category }} · ${formatRs(tx.amountMinor)} — this cannot be undone.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
-                    style = TextStyle(fontFamily = AppFontFamily)
-                )
+                Column {
+                    Text(
+                        "${tx.shortTitle()} · ${formatRs(tx.amountMinor)}",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "This entry will be permanently removed and cannot be undone.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        style = TextStyle(fontFamily = AppFontFamily)
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
+                        performHaptic(haptics, HapticKind.DESTRUCTIVE, feedback.hapticsEnabled)
+                        scope.launch { performSound(context, SoundCue.DESTRUCTIVE, feedback.soundEnabled) }
                         onDeleteTransaction(tx.id)
                         deleting = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-                    border = BorderStroke(2.dp, RisoInk),
-                    shape = CornerRisoCard
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    border = BorderStroke(2.dp, strokeColor),
+                    shape = CornerRisoCard,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 6.dp)
                 ) {
                     Text("DELETE", style = risoLabelStyle(MaterialTheme.colorScheme.onError))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleting = null }) {
-                    Text("KEEP", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+                TextButton(
+                    onClick = { deleting = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("KEEP", style = risoLabelStyle(softInk))
                 }
             }
         )
@@ -742,40 +988,66 @@ private fun HistoryRow(
     val historyRowFeedback = LocalFeedbackConfig.current
     val historyRowContext = androidx.compose.ui.platform.LocalContext.current
     val historyRowScope = androidx.compose.runtime.rememberCoroutineScope()
+    val strokeColor = risoStrokeColor()
+    val softInk = risoSoftInkColor()
+    val amountColor = when {
+        tx.isIncome -> MaterialTheme.colorScheme.secondary
+        tx.category == Categories.TRANSFER -> softInk
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(
                 onClick = onEdit,
-                onLongClick = { menu = true }
+                onLongClick = {
+                    performHaptic(historyRowHaptics, HapticKind.OVERFLOW_OPEN, historyRowFeedback.hapticsEnabled)
+                    menu = true
+                }
             )
-            .padding(vertical = 10.dp),
+            .padding(start = 20.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MerchantTile(category = tx.category, sizeDp = 32)
+        MerchantTile(category = tx.category, sizeDp = 40)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                tx.shortTitle(),
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 16.sp,
-                lineHeight = 24.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(fontFamily = AppFontFamily)
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    tx.shortTitle(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(fontFamily = AppFontFamily),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    (if (tx.isIncome) "+" else "−") + formatRs(tx.amountMinor),
+                    color = amountColor,
+                    style = risoNumStyle(17.sp, amountColor),
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(tx.timestamp)) +
                         " · " + tx.category,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = softInk,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontFamily = AppFontFamily),
+                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum"),
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (tx.autoTagged && !tx.reviewed) {
@@ -784,13 +1056,6 @@ private fun HistoryRow(
                 }
             }
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            (if (tx.isIncome) "+" else "−") + formatRs(tx.amountMinor),
-            color = if (tx.isIncome) RisoIncome else MaterialTheme.colorScheme.onSurface,
-            style = risoNumStyle(18.sp, if (tx.isIncome) RisoIncome else MaterialTheme.colorScheme.onSurface),
-            maxLines = 1
-        )
         Box {
             IconButton(
                 onClick = {
@@ -799,17 +1064,22 @@ private fun HistoryRow(
                 },
                 modifier = Modifier.size(48.dp)
             ) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "Entry options", tint = MaterialTheme.colorScheme.outline)
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = "Entry options",
+                    tint = softInk,
+                    modifier = Modifier.size(20.dp)
+                )
             }
             DropdownMenu(
                 expanded = menu,
                 onDismissRequest = { menu = false },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.border(2.dp, RisoInk, CornerRisoCard)
+                modifier = Modifier.border(2.dp, strokeColor, CornerRisoCard)
             ) {
                 if (onConfirm != null) {
                     DropdownMenuItem(
-                        text = { Text("CONFIRM REVIEW", color = MaterialTheme.colorScheme.primary, style = risoLabelStyle(MaterialTheme.colorScheme.primary)) },
+                        text = { Text("CONFIRM REVIEW", color = MaterialTheme.colorScheme.secondary, style = risoLabelStyle(MaterialTheme.colorScheme.secondary)) },
                         onClick = {
                             menu = false
                             performHaptic(historyRowHaptics, HapticKind.CONFIRM, historyRowFeedback.hapticsEnabled)
@@ -854,23 +1124,30 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
     val editHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val editFeedback = LocalFeedbackConfig.current
     val editScope = androidx.compose.runtime.rememberCoroutineScope()
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = CornerRisoCard,
         modifier = Modifier
-            .border(2.dp, RisoInk, CornerRisoCard)
-            .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
+            .border(2.dp, strokeColor, CornerRisoCard)
+            .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
         title = {
-            Text(
-                if (tx.isIncome) "EDIT INCOME" else "EDIT EXPENSE",
-                color = MaterialTheme.colorScheme.onSurface,
-                style = risoTitleStyle()
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RisoRegistrationMark(color = softInk, sizeDp = 12.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    if (tx.isIncome) "EDIT INCOME" else "EDIT EXPENSE",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = risoTitleStyle(MaterialTheme.colorScheme.onSurface)
+                )
+            }
         },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = amount,
                     onValueChange = { raw ->
@@ -884,7 +1161,7 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
                         if (dot >= 0) s = s.take(dot + 1) + s.drop(dot + 1).take(2)
                         amount = s.take(13)
                     },
-                    placeholder = { Text("Amount", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text("Amount", color = softInk) },
                     textStyle = TextStyle(fontFamily = DisplayFontFamily, color = MaterialTheme.colorScheme.onSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
                     singleLine = true,
                     shape = CornerRisoChip,
@@ -896,17 +1173,17 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it.take(60) },
-                    placeholder = { Text("Note / merchant", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    placeholder = { Text("Note / merchant", color = softInk) },
                     singleLine = true,
                     shape = CornerRisoChip,
                     colors = fieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     "DATE",
-                    color = MaterialTheme.colorScheme.outline,
-                    style = risoLabelStyle(MaterialTheme.colorScheme.outline)
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 val dateStr = remember(timestamp) {
@@ -915,9 +1192,10 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = CornerRisoChip,
-                    border = BorderStroke(1.5.dp, RisoInk),
+                    border = BorderStroke(1.5.dp, strokeColor),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clickable {
                             val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
                             android.app.DatePickerDialog(
@@ -941,6 +1219,13 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarToday,
+                            contentDescription = null,
+                            tint = softInk,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             dateStr,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -953,17 +1238,18 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     "CATEGORY",
-                    color = MaterialTheme.colorScheme.outline,
-                    style = risoLabelStyle(MaterialTheme.colorScheme.outline)
+                    color = softInk,
+                    style = risoLabelStyle(softInk)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 var pickerOpen by remember { mutableStateOf(false) }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = CornerRisoChip,
-                    border = BorderStroke(1.5.dp, RisoInk),
+                    border = BorderStroke(1.5.dp, strokeColor),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clickable { pickerOpen = true }
                 ) {
                     Row(
@@ -987,30 +1273,69 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shape = CornerRisoCard,
                         modifier = Modifier
-                            .border(2.dp, RisoInk, CornerRisoCard)
-                            .risoHardShadow(offset = 4.dp, shadowColor = RisoInk, radius = 6.dp),
-                        title = { Text("PICK CATEGORY", color = MaterialTheme.colorScheme.onSurface, style = risoTitleStyle()) },
+                            .border(2.dp, strokeColor, CornerRisoCard)
+                            .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp),
+                        title = {
+                            Text(
+                                "PICK CATEGORY",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = risoTitleStyle(MaterialTheme.colorScheme.onSurface)
+                            )
+                        },
                         text = {
-                            Column {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 cats.forEach { c ->
-                                    TextButton(
-                                        onClick = {
-                                            category = c
-                                            pickerOpen = false
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
+                                    val picked = c == category
+                                    Surface(
+                                        color = if (picked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                        shape = CornerRisoChip,
+                                        border = if (picked) BorderStroke(1.5.dp, strokeColor) else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                performHaptic(editHaptics, HapticKind.TICK, editFeedback.hapticsEnabled)
+                                                category = c
+                                                pickerOpen = false
+                                            }
                                     ) {
-                                        MerchantTile(category = c, sizeDp = 28)
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(c.uppercase(Locale.getDefault()), style = risoLabelStyle(MaterialTheme.colorScheme.onSurface), modifier = Modifier.weight(1f))
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            MerchantTile(category = c, sizeDp = 28)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                c.uppercase(Locale.getDefault()),
+                                                style = risoLabelStyle(
+                                                    if (picked) MaterialTheme.colorScheme.onSecondaryContainer
+                                                    else MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (picked) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         },
                         confirmButton = {},
                         dismissButton = {
-                            TextButton(onClick = { pickerOpen = false }) {
-                                Text("CANCEL", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+                            TextButton(
+                                onClick = { pickerOpen = false },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("CANCEL", style = risoLabelStyle(softInk))
                             }
                         }
                     )
@@ -1018,42 +1343,50 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
 
                 if (!tx.isIncome) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { rememberRule = !rememberRule },
-                        verticalAlignment = Alignment.CenterVertically
+                            .heightIn(min = 48.dp)
+                            .clickable { rememberRule = !rememberRule }
                     ) {
-                        Checkbox(
-                            checked = rememberRule,
-                            onCheckedChange = { rememberRule = it },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = MaterialTheme.colorScheme.primary,
-                                checkmarkColor = MaterialTheme.colorScheme.onPrimary,
-                                uncheckedColor = MaterialTheme.colorScheme.outline
+                        Row(
+                            modifier = Modifier.padding(end = 12.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = rememberRule,
+                                onCheckedChange = { rememberRule = it },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = MaterialTheme.colorScheme.primary,
+                                    checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                                    uncheckedColor = strokeColor
+                                )
                             )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
-                            Text(
-                                "Remember rule for this merchant",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                style = TextStyle(fontFamily = AppFontFamily)
-                            )
-                            Text(
-                                "Auto-categorizes future & past entries",
-                                color = MaterialTheme.colorScheme.outline,
-                                fontSize = 11.sp,
-                                style = TextStyle(fontFamily = AppFontFamily)
-                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Column {
+                                Text(
+                                    "Remember rule for this merchant",
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    style = TextStyle(fontFamily = AppFontFamily)
+                                )
+                                Text(
+                                    "Auto-categorizes future & past entries",
+                                    color = softInk,
+                                    fontSize = 11.sp,
+                                    style = TextStyle(fontFamily = AppFontFamily)
+                                )
+                            }
                         }
                     }
                 }
 
                 error?.let {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -1073,17 +1406,25 @@ private fun EditDialog(tx: Transaction, onDismiss: () -> Unit, onSave: (Long, St
                         }
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                border = BorderStroke(2.dp, RisoInk),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                border = BorderStroke(2.dp, strokeColor),
                 shape = CornerRisoCard,
-                modifier = Modifier.risoHardShadow(offset = 2.dp, shadowColor = RisoInk, radius = 6.dp)
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 6.dp)
             ) {
                 Text("SAVE", style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CANCEL", style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("CANCEL", style = risoLabelStyle(softInk))
             }
         }
     )

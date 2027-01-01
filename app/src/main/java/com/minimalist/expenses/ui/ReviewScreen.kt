@@ -1,7 +1,15 @@
 package com.minimalist.expenses.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,9 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DoneAll
@@ -37,9 +44,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,6 +96,9 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
     val queueContext = androidx.compose.ui.platform.LocalContext.current
     val queueScope = androidx.compose.runtime.rememberCoroutineScope()
     val queueHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
     val hasTunedModel = remember(queueContext) {
         ModelManager.hasThxModel(queueContext) || ModelManager.hasTunedModel(queueContext)
     }
@@ -110,9 +120,8 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        // Full-bleed band: the same identity Home, Budgets and Activity carry,
-        // so Review reads as a screen of the same product. Review drops the
-        // nav bar while open, so the band is also the whole header.
+        // Full-bleed header plate with crisp 2dp bottom rule separating it from
+        // the scrolling review cards in both light and dark modes.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -123,82 +132,124 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    RisoRegistrationMark(color = softInk, sizeDp = 12.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        "REVIEW & VALIDATE",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = eyebrowStyle(),
-                        fontWeight = FontWeight.Medium,
+                        "REVIEW QUEUE",
+                        color = softInk,
+                        style = risoLabelStyle(softInk),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(
-                        onClick = { showDiagnostics = true },
-                        modifier = Modifier.heightIn(min = 48.dp)
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.5.dp, strokeColor),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable {
+                                performHaptic(queueHaptics, HapticKind.TICK, queueFeedback.hapticsEnabled)
+                                showDiagnostics = true
+                            }
                     ) {
-                        Icon(
-                            Icons.Rounded.Analytics,
-                            contentDescription = "AI diagnostics",
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            if (report.totalFeedback > 0) "${report.accuracyPct}% ACC" else "STATS",
-                            color = MaterialTheme.colorScheme.tertiary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Done", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                    }
-                }
-                if (queue.isNotEmpty()) {
-                    // The size of the job is the screen's one number, so it
-                    // speaks in the display voice — fluid-sized to the band
-                    // (my design decision, not M3; the scale is fixed).
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val numeralSp = fittedNumeralSp(
-                            availableWidthDp = maxWidth.value,
-                            glyphCount = "${queue.size}".length,
-                            minSp = 34f,
-                            maxSp = 46f
-                        )
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                "${queue.size}",
-                                color = MaterialTheme.colorScheme.primary,
-                                style = heroNumeralScaled(numeralSp),
-                                maxLines = 1
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Analytics,
+                                contentDescription = "AI diagnostics",
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                "to review",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp,
-                                style = TextStyle(fontFamily = AppFontFamily),
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                if (report.totalFeedback > 0) "${report.accuracyPct}% ACC" else "STATS",
+                                style = risoLabelStyle(MaterialTheme.colorScheme.onTertiaryContainer),
+                                maxLines = 1
                             )
                         }
                     }
-                    if (confirmed > 0) {
-                        Text(
-                            "CONFIRMED $confirmed THIS SESSION",
-                            color = MaterialTheme.colorScheme.secondary,
-                            style = risoLabelStyle(MaterialTheme.colorScheme.secondary)
-                        )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TextButton(
+                        onClick = onClose,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("DONE", style = risoLabelStyle(MaterialTheme.colorScheme.onSurface))
+                    }
+                }
+                if (queue.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    // Fluid display count sized to the band (my design decision, not M3).
+                    val totalSession = confirmed + queue.size
+                    val progressVal = if (totalSession > 0) confirmed.toFloat() / totalSession.toFloat() else 0f
+                    val progressPct = (progressVal * 100f).roundToInt()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                            val numeralSp = fittedNumeralSp(
+                                availableWidthDp = maxWidth.value,
+                                glyphCount = "${queue.size}".length,
+                                minSp = 36f,
+                                maxSp = 48f
+                            )
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    "${queue.size}",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    style = heroNumeralScaled(numeralSp),
+                                    maxLines = 1
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    "to review",
+                                    color = softInk,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    style = TextStyle(fontFamily = AppFontFamily),
+                                    modifier = Modifier.padding(bottom = 7.dp)
+                                )
+                            }
+                        }
+                        if (confirmed > 0) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = CornerRisoChip,
+                                border = BorderStroke(1.dp, strokeColor),
+                                modifier = Modifier.padding(bottom = 7.dp)
+                            ) {
+                                Text(
+                                    "$confirmed DONE · $progressPct%",
+                                    style = risoLabelStyle(MaterialTheme.colorScheme.onSecondaryContainer),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                "0% DONE",
+                                style = risoLabelStyle(softInk),
+                                modifier = Modifier.padding(bottom = 9.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    val progressVal = if (confirmed + queue.size > 0) confirmed.toFloat() / (confirmed + queue.size).toFloat() else 0f
                     RisoHalftoneMeter(
                         progress = progressVal,
                         fillColor = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.secondaryContainer
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerLowest
                     )
                     if (report.highConfidencePendingCount > 0) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Button(
                             onClick = {
                                 performHaptic(queueHaptics, HapticKind.CONFIRM, queueFeedback.hapticsEnabled)
+                                queueScope.launch {
+                                    performSound(queueContext, SoundCue.CONFIRM, queueFeedback.soundEnabled)
+                                }
                                 viewModel.confirmAllHighConfidence { n ->
                                     confirmed += n
                                     if (n > 0) viewModel.toast("Confirmed $n high-confidence tags")
@@ -208,62 +259,126 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                             ),
-                            shape = CornerRisoChip,
-                            border = BorderStroke(1.5.dp, RisoInk),
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            shape = CornerRisoCard,
+                            border = BorderStroke(2.dp, strokeColor),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .risoHardShadow(offset = 3.dp, shadowColor = shadowColor, radius = 6.dp)
                         ) {
-                            Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 "CONFIRM ${report.highConfidencePendingCount} HIGH-CONFIDENCE",
-                                style = risoLabelStyle(MaterialTheme.colorScheme.onSecondaryContainer)
+                                style = risoLabelStyle(MaterialTheme.colorScheme.onSecondaryContainer),
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
+            HorizontalDivider(thickness = 2.dp, color = strokeColor)
         }
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 20.dp)
         ) {
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         if (queue.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
+                Card(
+                    shape = CornerRisoCard,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(2.dp, strokeColor),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .risoHardShadow(offset = 4.dp, shadowColor = shadowColor, radius = 6.dp)
+                ) {
+                    Column(
                         modifier = Modifier
-                            .size(56.dp)
-                            .clip(CornerFull)
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("✓", color = MaterialTheme.colorScheme.primary, fontSize = 26.sp)
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        "All clear",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = displayTitle()
-                    )
-                    Text(
-                        "Every auto-tag is confirmed.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
-                        style = TextStyle(fontFamily = AppFontFamily)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(
-                        onClick = onClose,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-                        shape = CornerFull,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Back", style = buttonLabelStyle())
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CornerRisoChip)
+                                .background(MaterialTheme.colorScheme.secondaryContainer)
+                                .border(2.dp, strokeColor, CornerRisoChip),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            "All clear",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = displayTitle()
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Every auto-tag is confirmed.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 14.sp,
+                            style = TextStyle(fontFamily = AppFontFamily)
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onClose,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                border = BorderStroke(2.dp, strokeColor),
+                                shape = CornerRisoCard,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .risoHardShadow(offset = 2.dp, shadowColor = shadowColor, radius = 6.dp)
+                            ) {
+                                Text("BACK", style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary))
+                            }
+                            if (report.totalFeedback > 0) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = CornerRisoCard,
+                                    border = BorderStroke(2.dp, strokeColor),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clickable { showDiagnostics = true }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Analytics,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "VIEW STATS",
+                                            style = risoLabelStyle(MaterialTheme.colorScheme.onTertiaryContainer)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -362,6 +477,10 @@ private fun ReviewCard(
     val confPct = (tx.classificationConfidence * 100f).roundToInt()
     val cardHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val cardFeedback = LocalFeedbackConfig.current
+    val reducedMotion = LocalReducedMotion.current
+    val strokeColor = risoStrokeColor()
+    val shadowColor = risoShadowColor()
+    val softInk = risoSoftInkColor()
     val shadowAccent = when (tier) {
         ConfidenceTier.FLAGGED -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
         ConfidenceTier.CHECK -> RisoPink.copy(alpha = 0.45f)
@@ -370,7 +489,7 @@ private fun ReviewCard(
     Card(
         shape = CornerRisoCard,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-        border = BorderStroke(2.dp, RisoInk),
+        border = BorderStroke(2.dp, strokeColor),
         modifier = Modifier
             .fillMaxWidth()
             .risoHardShadow(offset = 4.dp, shadowColor = shadowAccent, radius = 6.dp)
@@ -384,36 +503,39 @@ private fun ReviewCard(
                         tx.shortTitle(),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 16.sp,
-                        lineHeight = 24.sp,
+                        lineHeight = 22.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(fontFamily = AppFontFamily)
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(tx.timestamp)),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
-                        style = TextStyle(fontFamily = AppFontFamily)
+                        color = softInk,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    formatRs(tx.amountMinor),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 22.sp,
-                    lineHeight = 28.sp,
+                    (if (tx.isIncome) "+" else "") + formatRs(tx.amountMinor),
+                    color = if (tx.isIncome) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 21.sp,
+                    lineHeight = 26.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    style = TextStyle(fontFamily = DisplayFontFamily, letterSpacing = 0.sp, fontFeatureSettings = "tnum")
+                    style = TextStyle(fontFamily = DisplayFontFamily, letterSpacing = (-0.2).sp, fontFeatureSettings = "tnum")
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            // Primary provenance strip: confidence tier + source badge + AUTO
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                AutoBadge(tx.category)
-                // Confidence tier pill (icon + text, never color alone)
                 val tierBg = when (tier) {
                     ConfidenceTier.FLAGGED -> MaterialTheme.colorScheme.errorContainer
                     ConfidenceTier.CHECK -> MaterialTheme.colorScheme.primaryContainer
@@ -427,7 +549,7 @@ private fun ReviewCard(
                 Surface(
                     color = tierBg,
                     shape = CornerRisoChip,
-                    border = BorderStroke(1.2.dp, RisoInk)
+                    border = BorderStroke(1.2.dp, strokeColor)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -445,7 +567,7 @@ private fun ReviewCard(
                             color = tierFg,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                            style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.6.sp, fontFeatureSettings = "tnum")
                         )
                     }
                 }
@@ -453,73 +575,151 @@ private fun ReviewCard(
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
                         shape = CornerRisoChip,
-                        border = BorderStroke(1.2.dp, RisoInk)
+                        border = BorderStroke(1.2.dp, strokeColor)
                     ) {
                         Text(
                             ClassificationValidator.sourceDisplayLabel(tx.classificationSource),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            style = TextStyle(fontFamily = AppFontFamily),
+                            style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.6.sp),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
-                flags.forEach { flag ->
-                    Surface(
-                        color = if (flag.severity >= 3) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = CornerRisoChip,
-                        border = BorderStroke(1.dp, RisoInk)
-                    ) {
-                        Text(
-                            flag.label,
-                            color = if (flag.severity >= 3) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(fontFamily = AppFontFamily),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+                AutoBadge(tx.category)
+            }
+            if (flags.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    flags.forEach { flag ->
+                        val severe = flag.severity >= 3
+                        Surface(
+                            color = if (severe) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            shape = CornerRisoChip,
+                            border = BorderStroke(1.dp, if (severe) MaterialTheme.colorScheme.error else strokeColor.copy(alpha = 0.7f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            ) {
+                                if (severe) {
+                                    Icon(
+                                        Icons.Rounded.Warning,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                }
+                                Text(
+                                    flag.label,
+                                    color = if (severe) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    style = TextStyle(fontFamily = AppFontFamily)
+                                )
+                            }
+                        }
                     }
                 }
             }
             if (tx.smsBody.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
-                TextButton(
-                    onClick = { showSms = !showSms },
-                    modifier = Modifier.heightIn(min = 40.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(CornerRisoChip)
+                        .clickable {
+                            performHaptic(cardHaptics, HapticKind.TICK, cardFeedback.hapticsEnabled)
+                            showSms = !showSms
+                        }
+                        .padding(horizontal = 4.dp)
                 ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ReceiptLong,
+                        contentDescription = null,
+                        tint = softInk,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (showSms) "HIDE REDACTED SMS" else "VIEW REDACTED SMS",
+                        style = risoLabelStyle(softInk),
+                        modifier = Modifier.weight(1f)
+                    )
                     Icon(
                         if (showSms) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        if (showSms) "Hide redacted SMS" else "View redacted SMS",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
+                        tint = softInk,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                if (showSms) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        shape = CornerSmall,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            ClassificationValidator.redactSmsForDisplay(tx.smsBody),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            style = TextStyle(fontFamily = AppFontFamily),
-                            modifier = Modifier.padding(10.dp)
+                AnimatedVisibility(
+                    visible = showSms,
+                    enter = if (reducedMotion) fadeIn(M3SnapFloat) else fadeIn() + expandVertically(M3EnterSpringSize),
+                    exit = if (reducedMotion) fadeOut(M3SnapFloat) else fadeOut() + shrinkVertically()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            shape = CornerRisoChip,
+                            border = BorderStroke(1.5.dp, strokeColor),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "SMS RECEIPT SLIP · MASKED",
+                                        style = risoLabelStyle(softInk)
+                                    )
+                                    if (tx.smsSender.isNotBlank()) {
+                                        Text(
+                                            tx.smsSender.take(16),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            style = TextStyle(fontFamily = AppFontFamily)
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = strokeColor.copy(alpha = 0.35f), thickness = 1.dp)
+                                Text(
+                                    ClassificationValidator.redactSmsForDisplay(tx.smsBody),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                        PerforatedReceiptEdge(
+                            fillColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            toothRadius = 4.dp
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                "ASSIGN CATEGORY",
+                style = risoLabelStyle(softInk)
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -540,7 +740,7 @@ private fun ReviewCard(
                                 lineHeight = 16.sp,
                                 maxLines = 1,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.5.sp)
+                                style = TextStyle(fontFamily = AppFontFamily, letterSpacing = 0.3.sp)
                             )
                         },
                         leadingIcon = {
@@ -561,7 +761,7 @@ private fun ReviewCard(
                             }
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.Transparent,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -570,56 +770,80 @@ private fun ReviewCard(
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = selected,
-                            borderColor = RisoInk,
-                            selectedBorderColor = RisoInk,
-                            borderWidth = 1.5.dp
+                            borderColor = strokeColor.copy(alpha = 0.65f),
+                            selectedBorderColor = strokeColor,
+                            borderWidth = 1.5.dp,
+                            selectedBorderWidth = 2.dp
                         )
                     )
                 }
             }
             if (picked != tx.category && !ClassificationValidator.isGenericMerchant(tx.shortTitle())) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.heightIn(min = 44.dp)
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = CornerRisoChip,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { saveRule = !saveRule }
                 ) {
-                    Checkbox(
-                        checked = saveRule,
-                        onCheckedChange = { saveRule = it },
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = MaterialTheme.colorScheme.primary,
-                            checkmarkColor = MaterialTheme.colorScheme.onPrimary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 12.dp, top = 2.dp, bottom = 2.dp)
+                    ) {
+                        Checkbox(
+                            checked = saveRule,
+                            onCheckedChange = { saveRule = it },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MaterialTheme.colorScheme.primary,
+                                checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                                uncheckedColor = strokeColor
+                            )
                         )
-                    )
-                    Text(
-                        "Always tag \"${tx.shortTitle().substringBefore(" ·").trim()}\" as $picked",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(fontFamily = AppFontFamily)
-                    )
+                        Text(
+                            "Always tag \"${tx.shortTitle().substringBefore(" ·").trim()}\" as $picked",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontFamily = AppFontFamily)
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
                     onClick = {
                         if (picked == tx.category) onConfirm() else onFix(picked, saveRule)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     shape = CornerRisoCard,
-                    border = BorderStroke(2.dp, RisoInk),
+                    border = BorderStroke(2.dp, strokeColor),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 52.dp)
-                        .risoHardShadow(offset = 3.dp, shadowColor = RisoInk, radius = 6.dp)
+                        .risoHardShadow(offset = 3.dp, shadowColor = shadowColor, radius = 6.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        (if (picked == tx.category) "CONFIRM TAG" else "SAVE & CONFIRM"),
+                        if (picked == tx.category) "CONFIRM TAG" else "SAVE & CONFIRM",
                         style = risoLabelStyle(MaterialTheme.colorScheme.onPrimary),
                         maxLines = 1
                     )
