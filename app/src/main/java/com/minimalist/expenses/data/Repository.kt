@@ -62,7 +62,13 @@ internal fun parseBackup(json: String, nowMillis: Long = System.currentTimeMilli
                     autoTagged = note.contains(" · Auto-imported via SMS"),
                     // Additive v1 key written by current exports; absent in
                     // older files, where the prior behavior (unreviewed) stands.
-                    reviewed = t.optBoolean("reviewed", false)
+                    reviewed = t.optBoolean("reviewed", false),
+                    classificationSource = t.optString("classificationSource", ""),
+                    classificationConfidence = t.optDouble("classificationConfidence", 0.0).toFloat(),
+                    predictedCategory = t.optString("predictedCategory", ""),
+                    predictedTxnType = t.optString("predictedTxnType", ""),
+                    validationFlags = t.optString("validationFlags", ""),
+                    validationScore = t.optDouble("validationScore", 1.0).toFloat()
                 )
             )
         }
@@ -254,6 +260,17 @@ class ExpenseRepository(context: Context) {
     suspend fun deleteBill(bill: SplitBill) = dao.deleteSplitBill(bill.id)
     suspend fun deleteSharesForBill(billId: Long) = dao.deleteSplitShares(billId)
 
+    // ---- DB v6: classification feedback & local dataset export ----
+    fun allFeedback(): Flow<List<ClassificationFeedback>> = dao.allFeedback()
+    suspend fun allFeedbackOnce(): List<ClassificationFeedback> = dao.allFeedbackOnce()
+    suspend fun recordFeedback(entry: ClassificationFeedback): Long = dao.insertFeedback(entry)
+    suspend fun recordFeedbackAll(entries: List<ClassificationFeedback>) {
+        if (entries.isEmpty()) return
+        db.withTransaction { dao.insertFeedbackAll(entries) }
+    }
+    suspend fun exportScrubbedTrainingJsonl(): String =
+        ValidationMetrics.exportScrubbedJsonl(dao.allTransactionsOnce(), dao.allFeedbackOnce())
+
     /** Evenly splits [totalMinor] across [people]; payer's own share included. Remainder paise go to the first shares. */
     suspend fun createSplitBill(title: String, totalMinor: Long, people: List<String>, payer: String, paidByMe: Boolean): Long {
         val clean = people.map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -291,12 +308,14 @@ class ExpenseRepository(context: Context) {
                     .put("category", t.category)
                     .put("note", t.note)
                     .put("timestamp", t.timestamp)
-                    // v1 wire schema, additive key (item: restore fidelity).
-                    // `reviewed` was previously dropped, so every restored
-                    // auto-tagged row re-entered the review queue even when the
-                    // user had already confirmed it. Readers that predate the
-                    // key simply see `false` (the old behavior).
+                    // v1 wire schema, additive keys (restore fidelity + DB v6 provenance).
                     .put("reviewed", t.reviewed)
+                    .put("classificationSource", t.classificationSource)
+                    .put("classificationConfidence", t.classificationConfidence.toDouble())
+                    .put("predictedCategory", t.predictedCategory)
+                    .put("predictedTxnType", t.predictedTxnType)
+                    .put("validationFlags", t.validationFlags)
+                    .put("validationScore", t.validationScore.toDouble())
             )
         }
         val bArr = JSONArray()

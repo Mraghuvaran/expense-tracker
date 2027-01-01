@@ -56,7 +56,44 @@ data class Transaction(
      * The `''` default mirrors MIGRATION_4_5's `DEFAULT ''` so Room schema
      * validation agrees on fresh installs and upgraded databases.
      */
-    @ColumnInfo(defaultValue = "''") val smsBody: String = ""
+    @ColumnInfo(defaultValue = "''") val smsBody: String = "",
+    /**
+     * DB v6: provenance of the tag (`template`, `user_rule`, `fingerprint`,
+     * `kb`, `keyword`, `llm`, `manual`, or `""` for legacy/unprovenanced rows).
+     */
+    @ColumnInfo(defaultValue = "''") val classificationSource: String = "",
+    /** DB v6: calibrated confidence score in [0.0, 1.0]. */
+    @ColumnInfo(defaultValue = "0.0") val classificationConfidence: Float = 0f,
+    /**
+     * DB v6: immutable original machine prediction, kept even after the user
+     * corrects [category] so on-device P/R/F1 and confusion matrices measure
+     * real accuracy instead of overwriting ground truth.
+     */
+    @ColumnInfo(defaultValue = "''") val predictedCategory: String = "",
+    /** DB v6: detected event type (`DEBIT`, `CREDIT`, `REFUND`, `TRANSFER`, etc.). */
+    @ColumnInfo(defaultValue = "''") val predictedTxnType: String = "",
+    /** DB v6: comma-separated `ValidationFlag` names explaining why a row needs attention. */
+    @ColumnInfo(defaultValue = "''") val validationFlags: String = "",
+    /** DB v6: composite validation health score in [0.0, 1.0]. */
+    @ColumnInfo(defaultValue = "1.0") val validationScore: Float = 1f
+)
+
+/**
+ * DB v6: append-only on-device audit log of user review confirmations and
+ * category corrections. Powers real Precision/Recall/F1 metrics, confusion
+ * matrices, source reliability stats, and optional scrubbed local retraining.
+ */
+@Entity(tableName = "classification_feedback")
+data class ClassificationFeedback(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val txId: Long,
+    val predictedCategory: String,
+    val finalCategory: String,
+    val predictedSource: String,
+    val predictedConfidence: Float,
+    val corrected: Boolean,
+    val smsSender: String,
+    val timestamp: Long
 )
 
 @Entity(tableName = "budgets")
@@ -219,6 +256,21 @@ interface ExpenseDao {
 
     @Query("SELECT * FROM split_bills")
     suspend fun allSplitBillsOnce(): List<SplitBill>
+
+    @Insert
+    suspend fun insertFeedback(entry: ClassificationFeedback): Long
+
+    @Insert
+    suspend fun insertFeedbackAll(entries: List<ClassificationFeedback>)
+
+    @Query("SELECT * FROM classification_feedback ORDER BY timestamp DESC")
+    fun allFeedback(): Flow<List<ClassificationFeedback>>
+
+    @Query("SELECT * FROM classification_feedback ORDER BY timestamp DESC")
+    suspend fun allFeedbackOnce(): List<ClassificationFeedback>
+
+    @Query("DELETE FROM classification_feedback")
+    suspend fun clearFeedback()
 }
 
 data class CategoryTotal(

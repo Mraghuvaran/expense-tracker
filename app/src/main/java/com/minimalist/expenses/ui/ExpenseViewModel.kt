@@ -9,6 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.minimalist.expenses.data.Budget
 import com.minimalist.expenses.data.Categories
 import com.minimalist.expenses.data.CategoryTotal
+import com.minimalist.expenses.data.ClassificationFeedback
+import com.minimalist.expenses.data.ClassificationValidator
+import com.minimalist.expenses.data.ConfidenceTier
 import com.minimalist.expenses.data.CustomSubscription
 import com.minimalist.expenses.data.ExpensePrefs
 import com.minimalist.expenses.data.ExpenseRepository
@@ -17,6 +20,9 @@ import com.minimalist.expenses.data.SmsBackfill
 import com.minimalist.expenses.data.SplitBill
 import com.minimalist.expenses.data.SplitShare
 import com.minimalist.expenses.data.Transaction
+import com.minimalist.expenses.data.ValidationFlag
+import com.minimalist.expenses.data.ValidationMetrics
+import com.minimalist.expenses.data.ValidationReport
 import com.minimalist.expenses.data.formatRs
 import com.minimalist.expenses.data.monthRange
 import com.minimalist.expenses.ai.ModelManager
@@ -112,18 +118,119 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         repo.allTransactions()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // ---- v4: AI review queue (unreviewed auto-tagged spend) ----
+    // ---- v4/v6: AI review queue + classification validation metrics ----
 
     val reviewQueue: StateFlow<List<Transaction>> = repo.reviewQueue(100)
+        .map { list ->
+            // Priority sort: FLAGGED -> CHECK -> HIGH, then newest first.
+            list.sortedWith(
+                compareBy<Transaction> { tx ->
+                    val flags = ValidationFlag.parseAll(tx.validationFlags)
+                    when (ClassificationValidator.tierFor(tx.classificationConfidence, flags)) {
+                        ConfidenceTier.FLAGGED -> 0
+                        ConfidenceTier.CHECK -> 1
+                        ConfidenceTier.HIGH -> 2
+                    }
+                }.thenByDescending { it.timestamp }
+            )
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val classificationFeedback: StateFlow<List<ClassificationFeedback>> = repo.allFeedback()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val validationReport: StateFlow<ValidationReport> =
+        combine(classificationFeedback, history) { fb, txs ->
+            ValidationMetrics.compute(fb, txs)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ValidationReport())
+
     fun confirmReview(tx: Transaction, onDone: () -> Unit = {}) {
-        updateTransaction(tx.copy(reviewed = true), onDone)
+        viewModelScope.launch {
+            val predicted = tx.predictedCategory.ifBlank { tx.category }
+            repo.updateTransaction(tx.copy(reviewed = true))
+            repo.recordFeedback(
+                ClassificationFeedback(
+                    txId = tx.id,
+                    predictedCategory = predicted,
+                    finalCategory = tx.category,
+                    predictedSource = tx.classificationSource.ifBlank { "keyword" },
+                    predictedConfidence = tx.classificationConfidence,
+                    corrected = false,
+                    smsSender = tx.smsSender,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+            onDone()
+        }
     }
 
-    fun fixAndConfirmReview(tx: Transaction, category: String, onDone: () -> Unit = {}) {
-        updateTransaction(tx.copy(category = category, reviewed = true), onDone)
+    fun fixAndConfirmReview(
+        tx: Transaction,
+        category: String,
+        saveRuleForMerchant: Boolean = false,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val predicted = tx.predictedCategory.ifBlank { tx.category }
+            val corrected = predicted != category
+            repo.updateTransaction(tx.copy(category = category, reviewed = true))
+            repo.recordFeedback(
+                ClassificationFeedback(
+                    txId = tx.id,
+                    predictedCategory = predicted,
+                    finalCategory = category,
+                    predictedSource = tx.classificationSource.ifBlank { "keyword" },
+                    predictedConfidence = tx.classificationConfidence,
+                    corrected = corrected,
+                    smsSender = tx.smsSender,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+            if (saveRuleForMerchant) {
+                val pattern = tx.shortTitle().substringBefore(" ·").trim()
+                if (pattern.length >= 3 && !ClassificationValidator.isGenericMerchant(pattern)) {
+                    prefs.saveMerchantRule(pattern, pattern, category)
+                    repo.applyMerchantRuleToExisting(pattern, pattern, category)
+                }
+            }
+            onDone()
+        }
     }
+
+    /** Bulk-confirms all HIGH-confidence pending rows and logs every confirmation. */
+    fun confirmAllHighConfidence(onDone: (Int) -> Unit = {}) {
+        viewModelScope.launch {
+            val eligible = reviewQueue.value.filter { tx ->
+                val flags = ValidationFlag.parseAll(tx.validationFlags)
+                ClassificationValidator.tierFor(tx.classificationConfidence, flags) == ConfidenceTier.HIGH
+            }
+            if (eligible.isEmpty()) {
+                onDone(0)
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val feedbackRows = mutableListOf<ClassificationFeedback>()
+            for (tx in eligible) {
+                repo.updateTransaction(tx.copy(reviewed = true))
+                feedbackRows.add(
+                    ClassificationFeedback(
+                        txId = tx.id,
+                        predictedCategory = tx.predictedCategory.ifBlank { tx.category },
+                        finalCategory = tx.category,
+                        predictedSource = tx.classificationSource.ifBlank { "keyword" },
+                        predictedConfidence = tx.classificationConfidence,
+                        corrected = false,
+                        smsSender = tx.smsSender,
+                        timestamp = now
+                    )
+                )
+            }
+            repo.recordFeedbackAll(feedbackRows)
+            onDone(eligible.size)
+        }
+    }
+
+    suspend fun exportScrubbedTrainingJsonl(): String = repo.exportScrubbedTrainingJsonl()
 
     val onboardingDone: StateFlow<Boolean> = prefs.onboardingDone
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)

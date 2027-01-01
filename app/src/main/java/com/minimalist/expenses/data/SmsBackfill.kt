@@ -86,7 +86,10 @@ internal interface ScanStore {
  * - [Error]: model/infra failure. Regex is the per-SMS fallback.
  */
 internal sealed interface LlmDecision {
-    data class Extract(val parsed: ParsedSms) : LlmDecision
+    data class Extract(
+        val parsed: ParsedSms,
+        val signal: LlmValidationSignal? = null
+    ) : LlmDecision
     data object Skip : LlmDecision
     data object Error : LlmDecision
 }
@@ -214,6 +217,9 @@ object SmsBackfill {
 
     // Same pattern as SmsParser.upiRefRegex (private there): stable UPI/txn ref signal.
     private val upiRefRegex = Regex("""(?:upi|ref|txn|rrn)[^\d]{0,12}(\d{6,})""", RegexOption.IGNORE_CASE)
+
+    /** Exposed for live-receiver and AI-worker provenance columns. */
+    internal fun extractRefForProvenance(body: String?): String = extractUpiRef(body)
 
     /** Full digits of the UPI/txn ref in [body], or "" when absent. Null/blank-safe. */
     private fun extractUpiRef(body: String?): String {
@@ -514,7 +520,13 @@ object SmsBackfill {
         reviewed: Boolean,
         smsRef: String = "",
         smsSender: String = "",
-        smsBody: String = ""
+        smsBody: String = "",
+        classificationSource: String = "",
+        classificationConfidence: Float = 0f,
+        predictedCategory: String = "",
+        predictedTxnType: String = "",
+        validationFlags: String = "",
+        validationScore: Float = 1f
     ): Transaction =
         Transaction(
             amountMinor = amountMinor,
@@ -526,19 +538,31 @@ object SmsBackfill {
             reviewed = reviewed,
             smsRef = smsRef,
             smsSender = smsSender,
-            smsBody = smsBody
+            smsBody = smsBody,
+            classificationSource = classificationSource,
+            classificationConfidence = classificationConfidence,
+            predictedCategory = predictedCategory.ifBlank { finalCategory },
+            predictedTxnType = predictedTxnType,
+            validationFlags = validationFlags,
+            validationScore = validationScore
         )
 
     /**
      * Item 8: builds the stored row, persisting the ref/sender provenance
      * signals ([Transaction.smsRef]/[Transaction.smsSender]) that later scans
      * use for provable-distinct repeats, plus the raw [Transaction.smsBody]
-     * (v5) that makes the row re-derivable in place.
+     * (v5) and DB v6 validation/provenance columns.
      */
     internal fun PendingInsert.toTransaction(
         finalMerchant: String,
         finalCategory: String,
-        reviewed: Boolean
+        reviewed: Boolean,
+        classificationSource: String = "",
+        classificationConfidence: Float = 0f,
+        predictedCategory: String = "",
+        predictedTxnType: String = "",
+        validationFlags: String = "",
+        validationScore: Float = 1f
     ): Transaction =
         smsTransaction(
             amountMinor = parsed.amountMinor,
@@ -548,7 +572,13 @@ object SmsBackfill {
             reviewed = reviewed,
             smsRef = extractUpiRef(body),
             smsSender = senderHash(sender),
-            smsBody = body
+            smsBody = body,
+            classificationSource = classificationSource,
+            classificationConfidence = classificationConfidence,
+            predictedCategory = predictedCategory.ifBlank { finalCategory },
+            predictedTxnType = predictedTxnType,
+            validationFlags = validationFlags,
+            validationScore = validationScore
         )
 
     /** Production [ScanStore] over [ExpenseRepository] (single DAO gateway). */
@@ -689,9 +719,39 @@ object SmsBackfill {
                 dup += plan.dup
                 if (plan.inserts.isNotEmpty()) {
                     checkCancelled(options)
+                    val recentWindow = try {
+                        store.smsTransactionsInRange(lo, hi)
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                     val txs = plan.inserts.map { ins ->
                         val t = applyRules(ins.parsed, ins.body, rules)
-                        ins.toTransaction(t.merchant, t.category, t.reviewed)
+                        val detailed = try {
+                            SmsParser.parseDetailed(ins.body, ins.sender)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val v = ClassificationValidator.validate(
+                            parsed = ins.parsed.copy(category = t.category),
+                            body = ins.body,
+                            sender = ins.sender,
+                            timestamp = ins.date,
+                            matchSource = detailed?.matchSource ?: "keyword",
+                            txnType = detailed?.txnType ?: SmsParser.txnType(ins.body),
+                            isUserRule = t.reviewed,
+                            recentTransactions = recentWindow
+                        )
+                        ins.toTransaction(
+                            finalMerchant = t.merchant,
+                            finalCategory = v.finalCategory,
+                            reviewed = !v.needsReview,
+                            classificationSource = v.source,
+                            classificationConfidence = v.confidence,
+                            predictedCategory = v.finalCategory,
+                            predictedTxnType = v.txnType,
+                            validationFlags = v.encodedFlags,
+                            validationScore = v.validationScore
+                        )
                     }
                     store.insertTransactions(txs)
                     imported += txs.size
@@ -776,15 +836,22 @@ object SmsBackfill {
         val available = ModelManager.modelReady(app)
         val decide: (suspend (String, String) -> LlmDecision)? =
             if (useAi && available) {
-                { body, sender -> adaptAiDecision(body, sender, ModelManager.modelFile(app).absolutePath) }
+                { body, sender -> adaptAiDecision(body, sender, ModelManager.activeModelFile(app).absolutePath) }
             } else null
-        val r = resyncPaged(
-            contentSource(app, 0L),
-            RepoScanStore(repo),
-            merchantRulesOf(app),
-            ResyncAi(requested = useAi, available = available, decide = decide),
-            options
-        )
+        val r = try {
+            resyncPaged(
+                contentSource(app, 0L),
+                RepoScanStore(repo),
+                merchantRulesOf(app),
+                ResyncAi(requested = useAi, available = available, decide = decide),
+                options
+            )
+        } finally {
+            // Release cached llama.cpp session after the resync batch finishes.
+            if (useAi && available) {
+                ModelSmsParser.endSession()
+            }
+        }
         // DEBUG-ONLY aggregate quality audit (see AccuracyAudit). Sweeps the
         // inbox and writes COUNTS -- never message text, merchant names, senders
         // or amounts -- to the app's external files dir, so it can be read with
@@ -807,7 +874,7 @@ object SmsBackfill {
     private suspend fun adaptAiDecision(body: String, sender: String, modelPath: String): LlmDecision {
         return try {
             when (val d = ModelSmsParser.decideWithAi(body, sender, modelPath)) {
-                is AiDecision.Extract -> LlmDecision.Extract(d.parsed)
+                is AiDecision.Extract -> LlmDecision.Extract(d.parsed, d.signal)
                 AiDecision.Skip -> LlmDecision.Skip
                 is AiDecision.Error -> LlmDecision.Error
             }
@@ -854,7 +921,13 @@ object SmsBackfill {
         var snapshot: List<SmsRow>? = null
 
         // One parsed candidate plus the original row fields needed downstream.
-        data class Candidate(val sender: String, val body: String, val date: Long, val parsed: ParsedSms)
+        data class Candidate(
+            val sender: String,
+            val body: String,
+            val date: Long,
+            val parsed: ParsedSms,
+            val llmSignal: LlmValidationSignal? = null
+        )
 
         while (pulled < MAX_SCAN) {
             coroutineContext.ensureActive()
@@ -886,6 +959,7 @@ object SmsBackfill {
                 } catch (_: Exception) {
                     null
                 }
+                var llmSig: LlmValidationSignal? = null
                 val parsed: ParsedSms? = if (useLlm) {
                     val verdict = try {
                         ai.decide!!.invoke(r.body, r.sender)
@@ -895,12 +969,8 @@ object SmsBackfill {
                     when (verdict) {
                         is LlmDecision.Extract -> {
                             llmUsed++
+                            llmSig = verdict.signal
                             val v = verdict.parsed
-                            // Validator: deterministic regex amount wins on
-                            // disagreement (see [resync] KDoc). Equal by
-                            // construction in production (same builder), but
-                            // the rule is load-bearing for test doubles and
-                            // any future extractor divergence.
                             if (regexParsed != null && regexParsed.amountMinor != v.amountMinor) {
                                 v.copy(amountMinor = regexParsed.amountMinor)
                             } else {
@@ -923,7 +993,7 @@ object SmsBackfill {
                 }
                 if (parsed == null) continue
                 scanned++
-                candidates.add(Candidate(r.sender, r.body, r.date, parsed))
+                candidates.add(Candidate(r.sender, r.body, r.date, parsed, llmSig))
             }
 
             // Phase 0 RE-DERIVE -- rows that carry their original message (v5+).
@@ -980,19 +1050,44 @@ object SmsBackfill {
                 val matchedIds = HashSet<Long>()
                 val matchedCandidates = HashSet<Int>()
 
-                // Phase 1 -- identity match, merchant included. Unchanged.
+                // Phase 1 -- identity match, merchant included.
                 for ((ci, c) in candidates.withIndex()) {
                     val matchingTxs = txMap[keyOf(c.parsed.amountMinor, c.parsed.merchant, c.date)] ?: continue
                     for (existingTx in matchingTxs) {
                         val t = applyRules(c.parsed, c.body, rules)
+                        val detailed = try {
+                            SmsParser.parseDetailed(c.body, c.sender)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val v = ClassificationValidator.validate(
+                            parsed = c.parsed.copy(category = t.category),
+                            body = c.body,
+                            sender = c.sender,
+                            timestamp = existingTx.timestamp,
+                            matchSource = detailed?.matchSource ?: "keyword",
+                            txnType = detailed?.txnType ?: SmsParser.txnType(c.body),
+                            isUserRule = t.reviewed,
+                            llmSignal = c.llmSignal
+                        )
                         val newNote = t.merchant + " · Auto-imported via SMS"
                         matchedIds.add(existingTx.id)
                         matchedCandidates.add(ci)
-                        if (existingTx.note != newNote || existingTx.category != t.category) {
+                        if (existingTx.note != newNote ||
+                            existingTx.category != v.finalCategory ||
+                            existingTx.classificationSource != v.source ||
+                            existingTx.validationFlags != v.encodedFlags
+                        ) {
                             store.updateTransaction(
                                 existingTx.copy(
                                     note = newNote,
-                                    category = t.category
+                                    category = v.finalCategory,
+                                    classificationSource = v.source,
+                                    classificationConfidence = v.confidence,
+                                    predictedCategory = existingTx.predictedCategory.ifBlank { v.finalCategory },
+                                    predictedTxnType = v.txnType,
+                                    validationFlags = v.encodedFlags,
+                                    validationScore = v.validationScore
                                 )
                             )
                             updated++
@@ -1022,12 +1117,37 @@ object SmsBackfill {
                     if (pool == null || pool.size != 1) continue
                     val existingTx = pool[0]
                     val t = applyRules(c.parsed, c.body, rules)
+                    val detailed = try {
+                        SmsParser.parseDetailed(c.body, c.sender)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val v = ClassificationValidator.validate(
+                        parsed = c.parsed.copy(category = t.category),
+                        body = c.body,
+                        sender = c.sender,
+                        timestamp = existingTx.timestamp,
+                        matchSource = detailed?.matchSource ?: "keyword",
+                        txnType = detailed?.txnType ?: SmsParser.txnType(c.body),
+                        isUserRule = t.reviewed,
+                        llmSignal = c.llmSignal
+                    )
                     val newNote = t.merchant + " · Auto-imported via SMS"
-                    if (existingTx.note != newNote || existingTx.category != t.category) {
+                    if (existingTx.note != newNote ||
+                        existingTx.category != v.finalCategory ||
+                        existingTx.classificationSource != v.source ||
+                        existingTx.validationFlags != v.encodedFlags
+                    ) {
                         store.updateTransaction(
                             existingTx.copy(
                                 note = newNote,
-                                category = t.category
+                                category = v.finalCategory,
+                                classificationSource = v.source,
+                                classificationConfidence = v.confidence,
+                                predictedCategory = existingTx.predictedCategory.ifBlank { v.finalCategory },
+                                predictedTxnType = v.txnType,
+                                validationFlags = v.encodedFlags,
+                                validationScore = v.validationScore
                             )
                         )
                         updated++

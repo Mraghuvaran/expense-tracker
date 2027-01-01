@@ -26,13 +26,9 @@ class SmsReceiver : BroadcastReceiver() {
                 if (messages.isNullOrEmpty()) return@launch
                 val sender = messages[0].displayOriginatingAddress ?: ""
                 val body = messages.joinToString(" ") { it.messageBody ?: "" }
-                val parsed = SmsParser.parse(body, sender)
+                val detailed = SmsParser.parseDetailed(body, sender)
+                val parsed = detailed?.parsed
                 if (parsed == null && prefs.aiParsingEnabled.first() && SmsParser.abstains(body, sender)) {
-                    // Regex abstained: hand off to a Worker. Model load + prefill
-                    // takes longer than the ~10s background-broadcast limit, so
-                    // inference must NEVER run inside this broadcast.
-                    // Gate on isDownloaded (exists + MIN_BYTES floor), matching
-                    // the UI readiness state: a truncated file is never loaded.
                     if (ModelManager.isDownloaded(appContext)) {
                         AiParseWorker.enqueue(appContext, sender, body)
                         Log.i("Expenses", "sms queued for ai parse")
@@ -42,18 +38,34 @@ class SmsReceiver : BroadcastReceiver() {
                 val result = parsed ?: return@launch
                 val rules = prefs.merchantRules.first()
                 val tag = SmsBackfill.applyRules(result, body, rules)
+                val now = System.currentTimeMillis()
+                val validation = ClassificationValidator.validate(
+                    parsed = result,
+                    body = body,
+                    sender = sender,
+                    timestamp = now,
+                    matchSource = detailed.matchSource,
+                    txnType = detailed.txnType,
+                    isUserRule = tag.reviewed
+                )
 
                 val repo = ExpenseRepository(appContext)
                 repo.addTransaction(
                     SmsBackfill.smsTransaction(
                         amountMinor = result.amountMinor,
                         finalMerchant = tag.merchant,
-                        finalCategory = tag.category,
-                        timestamp = System.currentTimeMillis(),
-                        reviewed = tag.reviewed,
-                        smsSender = sender,
-                        // v5: keep the message so this row stays re-derivable.
-                        smsBody = body
+                        finalCategory = validation.finalCategory,
+                        timestamp = now,
+                        reviewed = !validation.needsReview,
+                        smsRef = SmsBackfill.extractRefForProvenance(body),
+                        smsSender = sender.trim().uppercase(),
+                        smsBody = body,
+                        classificationSource = validation.source,
+                        classificationConfidence = validation.confidence,
+                        predictedCategory = validation.finalCategory,
+                        predictedTxnType = validation.txnType,
+                        validationFlags = validation.encodedFlags,
+                        validationScore = validation.validationScore
                     )
                 )
                 Log.i("Expenses", "sms import: merchantHash=${merchantHash(tag.merchant)} amountBucket=${amountBucket(result.amountMinor)}")

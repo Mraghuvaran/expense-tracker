@@ -1,10 +1,13 @@
 package com.minimalist.expenses.ai
 
 import android.util.Log
+import com.minimalist.expenses.data.LlmValidationSignal
 import com.minimalist.expenses.data.ParsedSms
 import com.minimalist.expenses.data.SmsParser
+import com.minimalist.expenses.data.SmsTemplates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * Hybrid AI fallback for SMS parsing.
@@ -89,18 +92,102 @@ object ModelSmsParser {
     internal fun verdictOf(out: String): String? =
         verdictRegex.find(out)?.groupValues?.get(1)
 
+    // Multi-task GBNF grammar for the custom Kaggle LoRA fine-tuned classifier
+    // (`sms-classifier-v1-Q4_K_M.gguf`). Strictly enum/boolean JSON: zero
+    // free-text hallucination surface.
+    internal const val CLASSIFY_GBNF =
+        "root ::= \"{\" ws " +
+            "\"\\\"txn_type\\\":\" ws txntype \",\" ws " +
+            "\"\\\"is_spend\\\":\" ws bool \",\" ws " +
+            "\"\\\"category\\\":\" ws cat \",\" ws " +
+            "\"\\\"amount_valid\\\":\" ws bool \",\" ws " +
+            "\"\\\"merchant_clean_ok\\\":\" ws bool \",\" ws " +
+            "\"\\\"confidence\\\":\" ws conf ws \"}\"\n" +
+            "txntype ::= \"\\\"DEBIT\\\"\" | \"\\\"CREDIT\\\"\" | \"\\\"REFUND\\\"\" | \"\\\"RECHARGE\\\"\" | \"\\\"TRANSFER\\\"\" | \"\\\"PROMO\\\"\" | \"\\\"OTP\\\"\" | \"\\\"NOTICE\\\"\" | \"\\\"UNKNOWN\\\"\"\n" +
+            "cat ::= \"\\\"Food & Drink\\\"\" | \"\\\"Groceries\\\"\" | \"\\\"Transport\\\"\" | \"\\\"Shopping\\\"\" | \"\\\"Bills & Utilities\\\"\" | \"\\\"Rent & Home\\\"\" | \"\\\"Health\\\"\" | \"\\\"Transfers\\\"\" | \"\\\"Other\\\"\"\n" +
+            "bool ::= \"true\" | \"false\"\n" +
+            "conf ::= \"\\\"HIGH\\\"\" | \"\\\"MEDIUM\\\"\" | \"\\\"LOW\\\"\"\n" +
+            "ws ::= [ \\t\\n\\r]*\n"
+
+    /** Compact 0-shot prompt (~60-100 tokens) matching `tools/sms-llm/dataset_builder.py`. */
+    fun buildClassifyPrompt(
+        body: String,
+        sender: String,
+        regexAmountRupees: String? = null,
+        regexMerchant: String? = null
+    ): String {
+        val normSender = SmsTemplates.normalizeSender(sender).ifBlank { "UNKNOWN" }
+        val amt = regexAmountRupees?.ifBlank { "NONE" } ?: "NONE"
+        val merch = regexMerchant?.ifBlank { "NONE" } ?: "NONE"
+        return "<task>sms_classify_v1</task>\n" +
+            "sender: $normSender\n" +
+            "body: ${body.take(400).replace('\n', ' ')}\n" +
+            "regex_amount: $amt\n" +
+            "regex_merchant: $merch\n" +
+            "json: "
+    }
+
+    /** Pure parser for the multi-task GBNF JSON output. Never throws. */
+    internal fun parseStructuredSignal(raw: String): LlmValidationSignal? {
+        return try {
+            val start = raw.indexOf('{')
+            val end = raw.lastIndexOf('}')
+            if (start < 0 || end <= start) return null
+            val o = JSONObject(raw.substring(start, end + 1))
+            LlmValidationSignal(
+                txnType = o.optString("txn_type", "UNKNOWN"),
+                isSpend = o.optBoolean("is_spend", false),
+                category = o.optString("category", "Other"),
+                amountValid = o.optBoolean("amount_valid", true),
+                merchantCleanOk = o.optBoolean("merchant_clean_ok", true),
+                confidence = o.optString("confidence", "LOW")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Frees any cached native llama.cpp weights or ONNX session after a batch resync. */
+    fun endSession() {
+        Thx01DecisionEngine.unload()
+        try {
+            if (LlamaBridge.ensureLoaded()) LlamaBridge.unloadSession()
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Runs the fine-tuned THX-01 v2 INT8 ONNX decision model in one forward pass
+     * (100% OOD real-30 direction / 0% FPR / 88.2% 9-cat). Never supplies amounts
+     * or merchant names — deterministic [SmsParser.buildParsed] owns extraction.
+     */
+    suspend fun decideWithThx(
+        context: android.content.Context,
+        body: String,
+        sender: String
+    ): AiDecision = withContext(Dispatchers.IO) {
+        val signal = Thx01DecisionEngine.classify(context, body)
+            ?: return@withContext AiDecision.Error(null)
+        if (!signal.isSpend && signal.category != "Transfers") {
+            return@withContext AiDecision.Skip
+        }
+        if (signal.txnType == "CREDIT" || signal.txnType == "UNKNOWN") {
+            return@withContext AiDecision.Skip
+        }
+        val parsed = SmsParser.parse(body, sender) ?: SmsParser.buildParsed(body, sender)
+            ?: return@withContext AiDecision.Error(null)
+        AiDecision.Extract(parsed, signal)
+    }
+
     /**
      * Rich outcome of one on-device verdict call (AI-PARSER item).
-     *
-     * The resync LLM-primary path needs to distinguish a clean model "skip"
-     * from an infrastructure failure (native lib missing, null generation,
-     * exception) so failures — and only failures — take the per-SMS regex
-     * fallback. [ParsedSms] payloads stay deterministic: [Extract] carries the
-     * regex-built parse, never model-hallucinated fields.
      */
     sealed interface AiDecision {
         /** Model returned extract_transaction and deterministic extraction succeeded. */
-        data class Extract(val parsed: ParsedSms) : AiDecision
+        data class Extract(
+            val parsed: ParsedSms,
+            val signal: LlmValidationSignal? = null
+        ) : AiDecision
 
         /** Model returned skip_message: not a transaction. Final, no fallback. */
         data object Skip : AiDecision
@@ -110,8 +197,10 @@ object ModelSmsParser {
     }
 
     /**
-     * Runs one GBNF-constrained verdict and classifies the outcome.
-     * Never throws: all failures surface as [AiDecision.Error].
+     * Runs one GBNF-constrained inference call using the session-cached
+     * native bridge. Automatically chooses the multi-task 0-shot classifier
+     * prompt when running `sms-classifier-v1-*.gguf`, or the legacy 2-shot
+     * FunctionGemma binary verdict for older weights.
      */
     suspend fun decideWithAi(body: String, sender: String, modelPath: String): AiDecision =
         withContext(Dispatchers.IO) {
@@ -121,13 +210,40 @@ object ModelSmsParser {
                     return@withContext AiDecision.Error(null)
                 }
                 val t0 = android.os.SystemClock.elapsedRealtime()
-                Log.i("Expenses", "ai parse: inference start with GBNF grammar")
-                val out = LlamaBridge.generateWithGrammar(
+                val isTuned = modelPath.contains(ModelManager.TUNED_MODEL_NAME)
+                val regexParsed = SmsParser.parse(body, sender)
+
+                if (isTuned) {
+                    val amtStr = regexParsed?.let {
+                        java.math.BigDecimal.valueOf(it.amountMinor, 2).toPlainString()
+                    }
+                    val merchStr = regexParsed?.merchant?.substringBefore(" ·")?.trim()
+                    val prompt = buildClassifyPrompt(body, sender, amtStr, merchStr)
+                    val out = LlamaBridge.generateWithSession(
+                        modelPath = modelPath,
+                        prompt = prompt,
+                        maxTokens = 96,
+                        grammar = CLASSIFY_GBNF,
+                        grammarRoot = "root",
+                        stopTag = "}"
+                    ) ?: return@withContext AiDecision.Error(null)
+                    Log.i("Expenses", "ai classify (tuned): ${android.os.SystemClock.elapsedRealtime() - t0} ms")
+                    val signal = parseStructuredSignal(out)
+                        ?: return@withContext AiDecision.Error(null)
+                    if (!signal.isSpend) return@withContext AiDecision.Skip
+                    val parsed = regexParsed ?: SmsParser.buildParsed(body, sender)
+                        ?: return@withContext AiDecision.Error(null)
+                    return@withContext AiDecision.Extract(parsed, signal)
+                }
+
+                Log.i("Expenses", "ai parse (legacy verdict): inference start")
+                val out = LlamaBridge.generateWithSession(
                     modelPath = modelPath,
                     prompt = buildPrompt(body.take(500)),
                     maxTokens = 64,
                     grammar = VERDICT_GBNF,
-                    grammarRoot = "root"
+                    grammarRoot = "root",
+                    stopTag = "<end_function_call>"
                 )
                 Log.i("Expenses", "ai parse: inference done in ${android.os.SystemClock.elapsedRealtime() - t0} ms")
                 if (out == null) {
@@ -137,9 +253,9 @@ object ModelSmsParser {
                 val verdict = verdictOf(out)
                 Log.i("Expenses", "ai parse: verdict=$verdict outLen=${out.length}")
                 if (verdict != "extract_transaction") return@withContext AiDecision.Skip
-                val parsed = SmsParser.buildParsed(body, sender)
+                val parsed = regexParsed ?: SmsParser.buildParsed(body, sender)
                     ?: return@withContext AiDecision.Error(null)
-                AiDecision.Extract(parsed)
+                AiDecision.Extract(parsed, null)
             } catch (e: Exception) {
                 Log.e("Expenses", "ai parse failed: ${e.message}")
                 AiDecision.Error(e)

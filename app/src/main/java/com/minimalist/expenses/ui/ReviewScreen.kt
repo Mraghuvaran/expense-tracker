@@ -22,16 +22,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,26 +62,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.minimalist.expenses.R
+import com.minimalist.expenses.ai.ModelManager
 import com.minimalist.expenses.data.Categories
+import com.minimalist.expenses.data.ClassificationValidator
+import com.minimalist.expenses.data.ConfidenceTier
 import com.minimalist.expenses.data.Transaction
+import com.minimalist.expenses.data.ValidationFlag
 import com.minimalist.expenses.data.formatRs
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-/** v4 AI review queue: confirm or fix auto-tags in seconds. */
+import kotlin.math.roundToInt
+/** v4/v6 AI review queue: confidence-prioritised validation + real accuracy logging. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
     val queue by viewModel.reviewQueue.collectAsState()
+    val report by viewModel.validationReport.collectAsState()
     var confirmed by remember { mutableStateOf(0) }
     var index by remember { mutableStateOf(0) }
+    var showDiagnostics by remember { mutableStateOf(false) }
     val safeIndex = index.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
     val reducedMotion = LocalReducedMotion.current
     val queueFeedback = LocalFeedbackConfig.current
     val queueContext = androidx.compose.ui.platform.LocalContext.current
     val queueScope = androidx.compose.runtime.rememberCoroutineScope()
     val queueHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val hasTunedModel = remember(queueContext) {
+        ModelManager.hasThxModel(queueContext) || ModelManager.hasTunedModel(queueContext)
+    }
     // Feel & Finish: the all-clear is the review ritual's payoff — a rising
     // two-note + confirm weight, fired once when the queue empties from >0
     // (not on first paint, not per recomposition).
@@ -105,12 +124,30 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "REVIEW",
+                        "REVIEW & VALIDATE",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = eyebrowStyle(),
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f)
                     )
+                    TextButton(
+                        onClick = { showDiagnostics = true },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Analytics,
+                            contentDescription = "AI diagnostics",
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            if (report.totalFeedback > 0) "${report.accuracyPct}% ACC" else "STATS",
+                            color = MaterialTheme.colorScheme.tertiary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text("Done", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
@@ -157,6 +194,32 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
                         fillColor = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.secondaryContainer
                     )
+                    if (report.highConfidencePendingCount > 0) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                performHaptic(queueHaptics, HapticKind.CONFIRM, queueFeedback.hapticsEnabled)
+                                viewModel.confirmAllHighConfidence { n ->
+                                    confirmed += n
+                                    if (n > 0) viewModel.toast("Confirmed $n high-confidence tags")
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            shape = CornerRisoChip,
+                            border = BorderStroke(1.5.dp, RisoInk),
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "CONFIRM ${report.highConfidencePendingCount} HIGH-CONFIDENCE",
+                                style = risoLabelStyle(MaterialTheme.colorScheme.onSecondaryContainer)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -253,10 +316,10 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
                                     scope.launch { performSound(context, SoundCue.CONFIRM, feedback.soundEnabled) }
                                     viewModel.confirmReview(tx) { confirmed++ }
                                 },
-                                onFix = { cat ->
+                                onFix = { cat, saveRule ->
                                     performHaptic(haptics, HapticKind.CONFIRM, feedback.hapticsEnabled)
                                     scope.launch { performSound(context, SoundCue.CONFIRM, feedback.soundEnabled) }
-                                    viewModel.fixAndConfirmReview(tx, cat) { confirmed++ }
+                                    viewModel.fixAndConfirmReview(tx, cat, saveRule) { confirmed++ }
                                 },
                                 onDelete = { viewModel.deleteTransaction(tx.id) }
                             )
@@ -269,6 +332,16 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
         }
         }
     }
+
+    if (showDiagnostics) {
+        AiDiagnosticsSheet(
+            report = report,
+            hasTunedModel = hasTunedModel,
+            onExportJsonl = { viewModel.exportScrubbedTrainingJsonl() },
+            onToast = viewModel::toast,
+            onDismiss = { showDiagnostics = false }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -276,19 +349,31 @@ fun ReviewScreen(viewModel: ExpenseViewModel, onClose: () -> Unit) {
 private fun ReviewCard(
     tx: Transaction,
     onConfirm: () -> Unit,
-    onFix: (String) -> Unit,
+    onFix: (String, Boolean) -> Unit,
     onDelete: () -> Unit
 ) {
     var picked by remember(tx.id) { mutableStateOf(tx.category) }
+    var saveRule by remember(tx.id) { mutableStateOf(false) }
+    var showSms by remember(tx.id) { mutableStateOf(false) }
+    val flags = remember(tx.validationFlags) { ValidationFlag.parseAll(tx.validationFlags) }
+    val tier = remember(tx.classificationConfidence, flags) {
+        ClassificationValidator.tierFor(tx.classificationConfidence, flags)
+    }
+    val confPct = (tx.classificationConfidence * 100f).roundToInt()
     val cardHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val cardFeedback = LocalFeedbackConfig.current
+    val shadowAccent = when (tier) {
+        ConfidenceTier.FLAGGED -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+        ConfidenceTier.CHECK -> RisoPink.copy(alpha = 0.45f)
+        ConfidenceTier.HIGH -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+    }
     Card(
         shape = CornerRisoCard,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         border = BorderStroke(2.dp, RisoInk),
         modifier = Modifier
             .fillMaxWidth()
-            .risoHardShadow(offset = 4.dp, shadowColor = RisoPink.copy(alpha = 0.5f), radius = 6.dp)
+            .risoHardShadow(offset = 4.dp, shadowColor = shadowAccent, radius = 6.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -323,15 +408,116 @@ private fun ReviewCard(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 AutoBadge(tx.category)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    "tagged as ${tx.category} · needs a look",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    style = TextStyle(fontFamily = AppFontFamily)
-                )
+                // Confidence tier pill (icon + text, never color alone)
+                val tierBg = when (tier) {
+                    ConfidenceTier.FLAGGED -> MaterialTheme.colorScheme.errorContainer
+                    ConfidenceTier.CHECK -> MaterialTheme.colorScheme.primaryContainer
+                    ConfidenceTier.HIGH -> MaterialTheme.colorScheme.secondaryContainer
+                }
+                val tierFg = when (tier) {
+                    ConfidenceTier.FLAGGED -> MaterialTheme.colorScheme.onErrorContainer
+                    ConfidenceTier.CHECK -> MaterialTheme.colorScheme.onPrimaryContainer
+                    ConfidenceTier.HIGH -> MaterialTheme.colorScheme.onSecondaryContainer
+                }
+                Surface(
+                    color = tierBg,
+                    shape = CornerRisoChip,
+                    border = BorderStroke(1.2.dp, RisoInk)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            if (tier == ConfidenceTier.FLAGGED) Icons.Rounded.Warning else Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = tierFg,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            if (confPct > 0) "${tier.label} $confPct%" else tier.label,
+                            color = tierFg,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                        )
+                    }
+                }
+                if (tx.classificationSource.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.2.dp, RisoInk)
+                    ) {
+                        Text(
+                            ClassificationValidator.sourceDisplayLabel(tx.classificationSource),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(fontFamily = AppFontFamily),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                flags.forEach { flag ->
+                    Surface(
+                        color = if (flag.severity >= 3) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.dp, RisoInk)
+                    ) {
+                        Text(
+                            flag.label,
+                            color = if (flag.severity >= 3) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(fontFamily = AppFontFamily),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+            if (tx.smsBody.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(
+                    onClick = { showSms = !showSms },
+                    modifier = Modifier.heightIn(min = 40.dp)
+                ) {
+                    Icon(
+                        if (showSms) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        if (showSms) "Hide redacted SMS" else "View redacted SMS",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                }
+                if (showSms) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        shape = CornerSmall,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            ClassificationValidator.redactSmsForDisplay(tx.smsBody),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            style = TextStyle(fontFamily = AppFontFamily),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(12.dp))
             FlowRow(
@@ -391,14 +577,38 @@ private fun ReviewCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            if (picked != tx.category && !ClassificationValidator.isGenericMerchant(tx.shortTitle())) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Checkbox(
+                        checked = saveRule,
+                        onCheckedChange = { saveRule = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = MaterialTheme.colorScheme.primary,
+                            checkmarkColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    )
+                    Text(
+                        "Always tag \"${tx.shortTitle().substringBefore(" ·").trim()}\" as $picked",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFamily = AppFontFamily)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = {
-                        if (picked == tx.category) onConfirm() else onFix(picked)
+                        if (picked == tx.category) onConfirm() else onFix(picked, saveRule)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                     shape = CornerRisoCard,

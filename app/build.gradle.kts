@@ -95,6 +95,7 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     implementation(libs.work.runtime.ktx)
+    implementation(libs.onnxruntime.android)
     ksp(libs.room.compiler)
 
     debugImplementation("androidx.compose.ui:ui-tooling")

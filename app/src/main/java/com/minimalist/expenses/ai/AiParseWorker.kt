@@ -39,18 +39,39 @@ class AiParseWorker(appContext: Context, params: WorkerParameters) :
             // could have changed between enqueue and this run. A truncated
             // file is never loaded for inference.
             if (!ModelManager.isDownloaded(applicationContext)) return Result.success()
-            val parsed = ModelSmsParser.parseWithAi(
-                body, sender, ModelManager.modelFile(applicationContext).absolutePath
-            ) ?: return Result.success()
+            val decision = ModelSmsParser.decideWithAi(
+                body, sender, ModelManager.activeModelFile(applicationContext).absolutePath
+            )
+            val extract = decision as? ModelSmsParser.AiDecision.Extract ?: return Result.success()
+            val parsed = extract.parsed
             val rules = ExpensePrefs(applicationContext).merchantRules.first()
             val tag = SmsBackfill.applyRules(parsed, body, rules)
+            val now = System.currentTimeMillis()
+            val validation = com.minimalist.expenses.data.ClassificationValidator.validate(
+                parsed = parsed.copy(category = tag.category),
+                body = body,
+                sender = sender,
+                timestamp = now,
+                matchSource = "llm",
+                isUserRule = tag.reviewed,
+                llmSignal = extract.signal
+            )
             ExpenseRepository(applicationContext).addTransaction(
                 SmsBackfill.smsTransaction(
                     amountMinor = parsed.amountMinor,
                     finalMerchant = tag.merchant,
-                    finalCategory = tag.category,
-                    timestamp = System.currentTimeMillis(),
-                    reviewed = tag.reviewed
+                    finalCategory = validation.finalCategory,
+                    timestamp = now,
+                    reviewed = !validation.needsReview,
+                    smsRef = SmsBackfill.extractRefForProvenance(body),
+                    smsSender = sender.trim().uppercase(),
+                    smsBody = body,
+                    classificationSource = validation.source,
+                    classificationConfidence = validation.confidence,
+                    predictedCategory = validation.finalCategory,
+                    predictedTxnType = validation.txnType,
+                    validationFlags = validation.encodedFlags,
+                    validationScore = validation.validationScore
                 )
             )
             Log.i("Expenses", "sms import (ai): merchantHash=${SmsReceiver.merchantHash(tag.merchant)} amountBucket=${SmsReceiver.amountBucket(parsed.amountMinor)}")

@@ -139,6 +139,7 @@ fun ExpenseRoot(viewModel: ExpenseViewModel) {
     // later process restore) instead of dropping the user back on Home.
     var overlay by rememberSaveable { mutableStateOf(Overlay.NONE) }
     var showReview by rememberSaveable { mutableStateOf(false) }
+    var showInsights by rememberSaveable { mutableStateOf(false) }
     var tourVisible by rememberSaveable { mutableStateOf(false) }
     val queue by viewModel.reviewQueue.collectAsState()
 
@@ -163,6 +164,7 @@ fun ExpenseRoot(viewModel: ExpenseViewModel) {
     // instead of leaving the app.
     BackHandler(enabled = overlay != Overlay.NONE) { overlay = Overlay.NONE }
     BackHandler(enabled = showReview) { showReview = false }
+    BackHandler(enabled = showInsights) { showInsights = false }
 
     // Reduced-motion tree read (ITEM 4): read once here, provided to the
     // whole tree — Home/History/Budget/Add consume LocalReducedMotion and
@@ -183,6 +185,26 @@ fun ExpenseRoot(viewModel: ExpenseViewModel) {
             OnboardingScreen(viewModel, onFinished = { tourVisible = false })
         } else if (showReview) {
             ReviewScreen(viewModel, onClose = { showReview = false })
+        } else if (showInsights) {
+            InsightsScreen(
+                viewModel = viewModel,
+                onOpenCategoryHistory = { cat ->
+                    showInsights = false
+                    viewModel.setHistoryFilter(cat)
+                    viewModel.openTab(Tab.HISTORY)
+                },
+                onOpenMerchantHistory = { merch ->
+                    showInsights = false
+                    viewModel.setHistoryQuery(merch)
+                    viewModel.setHistoryFilter("All")
+                    viewModel.openTab(Tab.HISTORY)
+                },
+                onOpenReview = {
+                    showInsights = false
+                    showReview = true
+                },
+                onClose = { showInsights = false }
+            )
         } else if (overlay == Overlay.NONE) {
             if (wide) {
                 Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -198,7 +220,8 @@ fun ExpenseRoot(viewModel: ExpenseViewModel) {
                                 viewModel,
                                 onAddExpense = { overlay = Overlay.ADD_EXPENSE },
                                 onAddIncome = { overlay = Overlay.ADD_INCOME },
-                                onOpenReview = { showReview = true }
+                                onOpenReview = { showReview = true },
+                                onOpenInsights = { showInsights = true }
                             )
                             Tab.HISTORY -> HistoryScreen(viewModel, onOpenReview = { showReview = true }, onOpenMore = { viewModel.openTab(Tab.MORE) })
                             Tab.BUDGET -> BudgetScreen(
@@ -206,7 +229,8 @@ fun ExpenseRoot(viewModel: ExpenseViewModel) {
                                 onOpenCategoryHistory = { cat ->
                                     viewModel.setHistoryFilter(cat)
                                     viewModel.openTab(Tab.HISTORY)
-                                }
+                                },
+                                onOpenInsights = { showInsights = true }
                             )
                             Tab.SPLIT -> SplitScreen(viewModel)
                             Tab.MORE -> MoreScreen(viewModel)
@@ -225,7 +249,8 @@ fun ExpenseRoot(viewModel: ExpenseViewModel) {
                                 viewModel,
                                 onAddExpense = { overlay = Overlay.ADD_EXPENSE },
                                 onAddIncome = { overlay = Overlay.ADD_INCOME },
-                                onOpenReview = { showReview = true }
+                                onOpenReview = { showReview = true },
+                                onOpenInsights = { showInsights = true }
                             )
                             Tab.HISTORY -> HistoryScreen(viewModel, onOpenReview = { showReview = true }, onOpenMore = { viewModel.openTab(Tab.MORE) })
                             Tab.BUDGET -> BudgetScreen(
@@ -233,7 +258,8 @@ fun ExpenseRoot(viewModel: ExpenseViewModel) {
                                 onOpenCategoryHistory = { cat ->
                                     viewModel.setHistoryFilter(cat)
                                     viewModel.openTab(Tab.HISTORY)
-                                }
+                                },
+                                onOpenInsights = { showInsights = true }
                             )
                             Tab.SPLIT -> SplitScreen(viewModel)
                             Tab.MORE -> MoreScreen(viewModel)

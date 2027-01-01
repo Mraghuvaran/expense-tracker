@@ -137,7 +137,8 @@ fun HomeV3Screen(
     viewModel: ExpenseViewModel,
     onAddExpense: () -> Unit,
     onAddIncome: () -> Unit,
-    onOpenReview: () -> Unit
+    onOpenReview: () -> Unit,
+    onOpenInsights: (() -> Unit)? = null
 ) {
     // ITEM 13 hoisted entry: the single ViewModel read for this screen.
     // All rendering lives in HomeV3Content below (zero ViewModel reads).
@@ -147,6 +148,7 @@ fun HomeV3Screen(
         onAddExpense = onAddExpense,
         onAddIncome = onAddIncome,
         onOpenReview = onOpenReview,
+        onOpenInsights = onOpenInsights,
         onShiftMonth = viewModel::shiftMonth,
         onOpenTab = viewModel::openTab,
         onConfirmReview = viewModel::confirmReview,
@@ -242,7 +244,8 @@ fun HomeV3Content(
     onConfirmReview: (Transaction) -> Unit,
     onSetMonthlyTarget: (Long) -> Unit,
     onSetBudget: (String, Long) -> Unit,
-    onToast: (String) -> Unit
+    onToast: (String) -> Unit,
+    onOpenInsights: (() -> Unit)? = null
 ) {
     val offset = state.monthOffset
     val txs = state.transactions
@@ -545,7 +548,8 @@ fun HomeV3Content(
                         incomeMinor = incomeMinor,
                         expenseMinor = expenseMinor,
                         last7 = last7,
-                        txs = txs
+                        txs = txs,
+                        onOpenInsights = onOpenInsights
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -965,7 +969,8 @@ private fun MonthStrip(
     incomeMinor: Long,
     expenseMinor: Long,
     last7: List<Long>,
-    txs: List<Transaction>
+    txs: List<Transaction>,
+    onOpenInsights: (() -> Unit)? = null
 ) {
     // Expressive push (Sep 2026): month-level detail demoted out of the hero.
     // One compact secondary card — income-vs-spent split, the pace trail at
@@ -995,6 +1000,22 @@ private fun MonthStrip(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = risoLabelStyle(MaterialTheme.colorScheme.onSurfaceVariant)
                 )
+                if (onOpenInsights != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shape = CornerRisoChip,
+                        border = BorderStroke(1.2.dp, RisoInk),
+                        modifier = Modifier.clickable { onOpenInsights() }
+                    ) {
+                        Text(
+                            "INSIGHTS →",
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            style = risoLabelStyle(MaterialTheme.colorScheme.onTertiaryContainer),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.ArrowDownward,
@@ -1105,127 +1126,16 @@ private fun PaceTrajectory(
     compact: Boolean = false,
     heightDp: Int = 96
 ) {
-    // From M3: optical roundness (inner = outer − padding) holds — the chart
-    // is uncontained linework, so no nested radius applies; legend chips use
-    // ExtraSmall (4dp), the same inner step as the hero's eyebrow chip.
-    // My design decision (not in M3): 96dp chart height with 8dp vertical /
-    // 6dp horizontal insets; 2.5dp solid actual trail with a 4dp today dot
-    // (+ 8dp halo); 1.5dp dashed expected reference (6dp dash / 4dp gap).
-    // compact = the MonthStrip variant: no eyebrow/legend header (the strip
-    // states those in text) and a shorter plot, so month detail reads as
-    // support rather than a second hero.
-    val days = cumulative.size.coerceAtLeast(1)
-    val expectedToday = target * days / daysInMonth.coerceAtLeast(1)
-    val yMax = maxOf(cumulative.lastOrNull() ?: 0L, expectedToday, 1L).toFloat()
-    // ITEM 5: DrawScope is not @Composable — resolve theme roles here so the
-    // dark values stay pixel-identical while light gets the paper scale.
-    val chartBaseline = MaterialTheme.colorScheme.outlineVariant
-    val expectedTint = MaterialTheme.colorScheme.outline
-    Column {
-        if (!compact) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "SPEND PACE",
-                    color = MaterialTheme.colorScheme.outline,
-                    style = eyebrowStyle(),
-                    fontWeight = FontWeight.Medium
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PaceLegendSwatch(
-                        label = "Expected",
-                        dashed = true,
-                        tint = MaterialTheme.colorScheme.outline
-                )
-                PaceLegendSwatch(
-                    label = "Spent",
-                    dashed = false,
-                    tint = trailTint
-                )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(if (compact) 0.dp else 8.dp))
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(heightDp.dp)
-                .semantics {
-                    contentDescription = paceStateText
-                    role = Role.Image
-                }
-        ) {
-            val insetV = 8.dp.toPx()
-            val insetH = 6.dp.toPx()
-            val plotW = (size.width - insetH * 2).coerceAtLeast(1f)
-            val plotH = (size.height - insetV * 2).coerceAtLeast(1f)
-            fun x(dayIndex: Int): Float =
-                if (days == 1) insetH + plotW
-                else insetH + plotW * dayIndex / (days - 1)
-            fun y(value: Long): Float =
-                insetV + plotH * (1f - (value.toFloat() / yMax).coerceIn(0f, 1f))
-            // Faint baseline grounds the chart on the hero surface.
-            drawLine(
-                color = chartBaseline,
-                start = androidx.compose.ui.geometry.Offset(insetH, insetV + plotH),
-                end = androidx.compose.ui.geometry.Offset(insetH + plotW, insetV + plotH),
-                strokeWidth = 1.dp.toPx()
-            )
-            // Expected-burn reference: linear 0 → target pace across elapsed
-            // days, dashed stone so it recedes behind the actual trail.
-            val expectedPath = Path().apply {
-                moveTo(x(0), y(0L))
-                for (i in 0 until days) {
-                    val v = target * (i + 1) / daysInMonth.coerceAtLeast(1)
-                    lineTo(x(i), y(v))
-                }
-            }
-            drawPath(
-                path = expectedPath,
-                color = expectedTint.copy(alpha = 0.6f),
-                style = Stroke(
-                    width = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
-                )
-            )
-            // Actual cumulative-spend trail to today, gold when calm and
-            // ember when over pace (icon + copy alongside carry the state).
-            val actualPath = Path().apply {
-                for (i in 0 until days) {
-                    if (i == 0) moveTo(x(0), y(cumulative[0])) else lineTo(x(i), y(cumulative[i]))
-                }
-            }
-            drawPath(
-                path = actualPath,
-                color = trailTint,
-                style = Stroke(
-                    width = 2.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-            // Today dot with a soft halo marks the trailhead.
-            val today = androidx.compose.ui.geometry.Offset(x(days - 1), y(cumulative.lastOrNull() ?: 0L))
-            drawCircle(
-                color = trailTint.copy(alpha = 0.2f),
-                radius = 8.dp.toPx(),
-                center = today
-            )
-            drawCircle(
-                color = trailTint,
-                radius = 4.dp.toPx(),
-                center = today
-            )
-        }
-    }
+    com.minimalist.expenses.ui.charts.InteractivePaceChart(
+        cumulative = cumulative,
+        target = target,
+        daysInMonth = daysInMonth,
+        overPace = overPace,
+        trailTint = trailTint,
+        paceStateText = paceStateText,
+        compact = compact,
+        heightDp = if (compact) heightDp else maxOf(heightDp, 112)
+    )
 }
 
 @Composable

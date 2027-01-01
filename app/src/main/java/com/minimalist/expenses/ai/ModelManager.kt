@@ -23,6 +23,140 @@ object ModelManager {
     const val MODEL_NAME = "functiongemma-270m-bank-sms-parser-Q4_K_M.gguf"
 
     /**
+     * Drop-in filename slot for the custom Kaggle LoRA fine-tuned classifier
+     * (`tools/sms-llm/export_gguf.py`). When pushed to `filesDir/models/`,
+     * [activeModelFile] automatically promotes it over the generic fallback
+     * and activates the compact 0-shot multi-task GBNF JSON schema.
+     */
+    const val TUNED_MODEL_NAME = "sms-classifier-v1-Q4_K_M.gguf"
+
+    /**
+     * THX-01 v2 non-autoregressive 3-task decision model (INT8 ONNX, ~310 MB).
+     * Fine-tuned on Kaggle T4 (varanraghu/thx01-indian-sms-v2-ft) across
+     * Kaggle 20k + HF flashflow-bank-sms + HF Sumeetgpt:
+     *   - OOD real-30 direction: 100.0% (0.0% non-txn FPR)
+     *   - OOD real-30 payment mode: 96.0%
+     *   - OOD real-30 9-category: 88.24%
+     */
+    const val THX_MODEL_URL =
+        "https://huggingface.co/varanraghu/thx01-indian-sms/resolve/main/thx01-v2-int8.onnx"
+    const val THX_MODEL_NAME = "thx01-v2-int8.onnx"
+    const val THX_TOKENIZER_URL =
+        "https://huggingface.co/varanraghu/thx01-indian-sms/resolve/main/thx_tokenizer.bin"
+    const val THX_TOKENIZER_NAME = "thx_tokenizer.bin"
+
+    fun thxModelFile(context: Context): File =
+        File(File(context.filesDir, "models").apply { mkdirs() }, THX_MODEL_NAME)
+
+    fun thxTokenizerFile(context: Context): File =
+        File(File(context.filesDir, "models").apply { mkdirs() }, THX_TOKENIZER_NAME)
+
+    fun hasThxModel(context: Context): Boolean {
+        val m = File(File(context.filesDir, "models"), THX_MODEL_NAME)
+        val t = File(File(context.filesDir, "models"), THX_TOKENIZER_NAME)
+        return m.exists() && m.length() > MIN_BYTES && t.exists() && t.length() > 1_000_000L
+    }
+
+    /** Downloads THX-01 v2 INT8 ONNX + THXT tokenizer atomically into `filesDir/models/`. */
+    suspend fun downloadThx(
+        context: Context,
+        onProgress: (downloaded: Long, total: Long) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        val tokOk = downloadFile(THX_TOKENIZER_URL, thxTokenizerFile(context), minBytes = 1_000_000L) { _, _ -> }
+        if (!tokOk) return@withContext false
+        downloadFile(THX_MODEL_URL, thxModelFile(context), minBytes = MIN_BYTES, onProgress = onProgress)
+    }
+
+    private suspend fun downloadFile(
+        urlStr: String,
+        dest: File,
+        minBytes: Long,
+        onProgress: (downloaded: Long, total: Long) -> Unit
+    ): Boolean = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        val tmp = File(dest.parent, "${dest.name}.tmp")
+        try {
+            tmp.delete()
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "minimalist-expenses/2.0")
+            }
+            conn.connect()
+            if (conn.responseCode !in 200..299) return@withContext false
+            val total = conn.contentLengthLong
+            var done = 0L
+            var lastEmit = -1L
+            onProgress(0L, total)
+            conn.inputStream.use { input ->
+                tmp.outputStream().use { output ->
+                    val buf = ByteArray(256 * 1024)
+                    while (true) {
+                        ensureActive()
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        output.write(buf, 0, n)
+                        done += n
+                        if (done - lastEmit > 512 * 1024) {
+                            lastEmit = done
+                            onProgress(done, total)
+                        }
+                    }
+                }
+            }
+            onProgress(done, total)
+            if (tmp.length() < minBytes) {
+                tmp.delete()
+                return@withContext false
+            }
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.delete()
+                return@withContext false
+            }
+            true
+        } catch (e: CancellationException) {
+            tmp.delete()
+            throw e
+        } catch (e: Exception) {
+            Log.e("Expenses", "download failed (${dest.name}): ${e.message}")
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /** True when the custom fine-tuned multi-task classifier GGUF is installed. */
+    fun hasTunedModel(context: Context): Boolean {
+        val f = File(File(context.filesDir, "models"), TUNED_MODEL_NAME)
+        return f.exists() && f.length() > MIN_BYTES
+    }
+
+    /** Active model file: prefers custom fine-tuned classifier over legacy fallback. */
+    fun activeModelFile(context: Context): File {
+        val dir = File(context.filesDir, "models").apply { mkdirs() }
+        val tuned = File(dir, TUNED_MODEL_NAME)
+        return if (tuned.exists() && tuned.length() > MIN_BYTES) tuned else File(dir, MODEL_NAME)
+    }
+
+    /** Lowercase hex SHA-256 checksum for verifying custom GGUF integrity. */
+    fun sha256Of(file: File): String? = try {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
      * Superseded generic instruct model (shipped in v2.0). Same 270M class,
      * but not bank-tuned. Removed on sight — same filename family, different
      * weights — so it can never orphan ~241MB next to the new file.
@@ -44,26 +178,13 @@ object ModelManager {
 
     fun isDownloaded(context: Context): Boolean {
         deleteLegacy(context)
-        val f = modelFile(context)
-        return f.exists() && f.length() > MIN_BYTES
+        val active = activeModelFile(context)
+        return active.exists() && active.length() > MIN_BYTES
     }
 
-    /**
-     * Presence gate for the resync LLM-primary path (AI-PARSER item) and the
-     * live-receiver enqueue check.
-     *
-     * Choice: `exists()`-based, mirroring the long-standing convention in
-     * `SmsBackfill.resync` and `SmsReceiver`/`AiParseWorker` (which all gate on
-     * `modelFile(...).exists()`), so introducing the missing-model flag changes
-     * no previously-working behavior. Distinct from [isDownloaded], which
-     * additionally enforces the [MIN_BYTES] sanity floor: a truncated file that
-     * exists but fails the floor can still be "ready" here yet unusable for
-     * inference — that failure surfaces per-SMS as an LLM `Error` verdict with
-     * regex fallback (see `SmsBackfill.resyncPaged`), never as a crash.
-     */
     fun modelReady(context: Context): Boolean {
         deleteLegacy(context)
-        return modelFile(context).exists()
+        return activeModelFile(context).exists()
     }
 
     fun downloadedBytes(context: Context): Long {

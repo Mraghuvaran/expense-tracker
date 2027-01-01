@@ -35,6 +35,8 @@ app/.kotlin/
 __pycache__/
 *.pyc
 tools/sms-rule-miner/work/
+tools/sms-llm/data/
+tools/sms-llm/out/
 
 # Environment / local secrets
 .env

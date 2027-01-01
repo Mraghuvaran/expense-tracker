@@ -6,8 +6,17 @@ code actually does today (September 2026).
 
 On-device Android expense tracker. SMS + AI auto-categorization, Room DB, Jetpack Compose UI.
 Package `com.minimalist.expenses` · minSdk 29 · targetSdk 35 · versionCode 2 / versionName 2.0.
-DB version 4 (explicit `MIGRATION_2_3` + `MIGRATION_3_4`; no destructive fallback — a missing
+DB version 6 (explicit `MIGRATION_2_3` + `MIGRATION_3_4` + `MIGRATION_4_5` + `MIGRATION_5_6`; no destructive fallback — a missing
 migration path fails loudly instead of wiping rows).
+
+> **v5/v6 Update (Jan 2027):** DB v5 stores `smsBody` on imported rows for deterministic re-derivation. DB v6 adds
+> classification provenance & validation (`classificationSource`, `classificationConfidence`, `predictedCategory`,
+> `predictedTxnType`, `validationFlags`, `validationScore`) plus the append-only `classification_feedback` table for real
+> on-device P/R/F1, Macro-F1, confusion matrices (`ValidationMetrics.kt`), and scrubbed local JSONL retraining export.
+> Interactive Risograph-native Compose charts (`ui/charts/InteractiveCharts.kt`), `AnalyticsEngine.kt`, `InsightsScreen.kt`,
+> and `AiDiagnosticsSheet.kt` extend the UI. `llama_jni.cpp` caches loaded model weights across resync batches;
+> `ModelSmsParser.kt` supports both the new compact 0-shot multi-task GBNF JSON schema (`sms-classifier-v1-Q4_K_M.gguf`)
+> and legacy FunctionGemma fallback. Kaggle LoRA fine-tuning pipeline lives in `tools/sms-llm/`.
 
 ---
 

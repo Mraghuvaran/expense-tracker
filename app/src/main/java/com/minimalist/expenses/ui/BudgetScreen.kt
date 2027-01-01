@@ -78,7 +78,8 @@ private const val MAX_FLEX_CAPS = 2
 @Composable
 fun BudgetScreen(
     viewModel: ExpenseViewModel,
-    onOpenCategoryHistory: ((String) -> Unit)? = null
+    onOpenCategoryHistory: ((String) -> Unit)? = null,
+    onOpenInsights: (() -> Unit)? = null
 ) {
     val target by viewModel.monthlyTargetMinor.collectAsState()
     val budgets by viewModel.budgets.collectAsState()
@@ -110,13 +111,47 @@ fun BudgetScreen(
             .verticalScroll(rememberScrollState())
     ) {
         Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            "BUDGETS & TARGETS",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = eyebrowStyle(),
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 20.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "BUDGETS & TARGETS",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = eyebrowStyle(),
+                fontWeight = FontWeight.Medium
+            )
+            if (onOpenInsights != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = CornerRisoChip,
+                    border = BorderStroke(1.5.dp, RisoInk),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .clickable { onOpenInsights() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            "INSIGHTS",
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            style = risoLabelStyle(MaterialTheme.colorScheme.onTertiaryContainer)
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Open Insights",
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(12.dp))
 
         // Total Monthly Target Card
@@ -267,6 +302,8 @@ fun BudgetScreen(
                 category = b.category,
                 spent = spent,
                 cap = b.monthlyCapMinor,
+                dayOfMonth = ov.dayOfMonth,
+                daysInMonth = ov.daysInMonth,
                 onEdit = { capCat = b.category }
             )
             Spacer(modifier = Modifier.height(12.dp))
@@ -830,7 +867,14 @@ private fun DueRhythmRail(bills: List<RecurringBill>, reducedMotion: Boolean) {
 }
 
 @Composable
-private fun CapCard(category: String, spent: Long, cap: Long, onEdit: () -> Unit) {
+private fun CapCard(
+    category: String,
+    spent: Long,
+    cap: Long,
+    dayOfMonth: Int = 1,
+    daysInMonth: Int = 30,
+    onEdit: () -> Unit
+) {
     val ratio = if (cap > 0) (spent.toFloat() / cap.toFloat()).coerceIn(0f, 1f) else 0f
     val isOver = spent > cap
     val progressColor = when {
@@ -924,6 +968,22 @@ private fun CapCard(category: String, spent: Long, cap: Long, onEdit: () -> Unit
                         style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
                     )
                 }
+            }
+            if (!isOver && spent > 0L && dayOfMonth in 2 until daysInMonth && cap > 0L) {
+                val dailyRate = spent.toDouble() / dayOfMonth.toDouble()
+                val projectedTotal = (dailyRate * daysInMonth).toLong()
+                val daysToCap = ((cap - spent).toDouble() / dailyRate)
+                val breachDay = dayOfMonth + kotlin.math.ceil(daysToCap).toInt()
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    if (breachDay in (dayOfMonth + 1)..daysInMonth)
+                        "At current pace, hits cap around day $breachDay (est. ${formatRs(projectedTotal)})"
+                    else
+                        "On track to finish around ${formatRs(projectedTotal)}",
+                    color = if (breachDay in (dayOfMonth + 1)..daysInMonth) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    style = TextStyle(fontFamily = AppFontFamily, fontFeatureSettings = "tnum")
+                )
             }
         }
     }

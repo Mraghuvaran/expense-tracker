@@ -7,6 +7,14 @@ data class ParsedSms(
     val bank: String? = null
 )
 
+/** Detailed deterministic parse carrying provenance for DB v6 validation. */
+data class DetailedParse(
+    val parsed: ParsedSms,
+    val matchSource: String, // template | fingerprint | kb | keyword | other
+    val txnType: SmsParser.TxnType,
+    val templateId: String? = null
+)
+
 object SmsParser {
 
     private val debitWords = listOf(
@@ -67,22 +75,36 @@ object SmsParser {
      * senders are unaffected.
      */
     fun parse(body: String, sender: String): ParsedSms? =
+        parseDetailed(body, sender)?.parsed
+
+    /**
+     * Same extraction as [parse], plus provenance metadata ([matchSource],
+     * [txnType], [templateId]) used by [ClassificationValidator].
+     */
+    fun parseDetailed(body: String, sender: String): DetailedParse? =
         when (val templated = SmsTemplates.match(body, sender)) {
-            is TemplateResult.Spend -> templated.parsed
+            is TemplateResult.Spend -> DetailedParse(
+                parsed = templated.parsed,
+                matchSource = "template",
+                txnType = txnType(body),
+                templateId = templated.templateId
+            )
             TemplateResult.NotATransaction -> null
-            TemplateResult.NoMatch -> parseHeuristic(body, sender)
+            TemplateResult.NoMatch -> parseHeuristicDetailed(body, sender)
         }
 
-    /** The pre-existing keyword/regex path, unchanged. */
-    private fun parseHeuristic(body: String, sender: String): ParsedSms? {
+    /** The pre-existing keyword/regex path, now reporting match source. */
+    private fun parseHeuristicDetailed(body: String, sender: String): DetailedParse? {
         val lower = body.lowercase()
         if (skipWords.any { lower.contains(it) }) return null
-        // An advertised or anticipated event is not a completed transaction --
-        // see noticeRegex. Checked before debit intent, because these bodies
-        // deliberately contain debit words ("will be debited").
         if (noticeRegex.containsMatchIn(body)) return null
         if (!hasDebitIntent(lower)) return null
-        return buildParsed(body, sender, lower)
+        val (parsed, source) = buildParsedWithSource(body, sender, lower) ?: return null
+        return DetailedParse(
+            parsed = parsed,
+            matchSource = source,
+            txnType = txnType(body)
+        )
     }
 
     private fun hasDebitIntent(lower: String): Boolean =
@@ -207,18 +229,18 @@ object SmsParser {
     }
 
     /** Deterministic amount + merchant + category extraction, with bank tagging. */
-    internal fun buildParsed(body: String, sender: String, lower: String = body.lowercase()): ParsedSms? {
+    internal fun buildParsed(body: String, sender: String, lower: String = body.lowercase()): ParsedSms? =
+        buildParsedWithSource(body, sender, lower)?.first
+
+    private fun buildParsedWithSource(
+        body: String,
+        sender: String,
+        lower: String = body.lowercase()
+    ): Pair<ParsedSms, String>? {
         val amountMinor = extractAmountMinor(body) ?: return null
         if (amountMinor <= 0) return null
 
         val rawMerchant = extractMerchant(body)
-        // LAYER 1 wiring (surgical): a known-app fingerprint may upgrade ONLY a
-        // weak merchant result — extractMerchant found nothing, found noise, or
-        // produced the "UPI <last4>" ref fallback. A real extracted name is
-        // never overridden, and detectApp() == null preserves frozen behavior.
-        // Exception: an exact 10-digit number is the dispute-gated P2P signal
-        // from step 6b (never a helpline — those are filtered there), so it
-        // survives as the merchant instead of falling back to the sender.
         val p2pNumber = rawMerchant?.matches(Regex("""\d{10}""")) == true
         val weakMerchant = rawMerchant == null ||
             (!p2pNumber && isNoiseOrDispute(rawMerchant)) ||
@@ -240,12 +262,13 @@ object SmsParser {
             cleanMerchant
         }
 
+        val (category, source) = guessCategoryWithSource(lower, cleanMerchant, body)
         return ParsedSms(
             amountMinor = amountMinor,
             merchant = fullMerchantTag.trim().take(45),
-            category = guessCategory(lower, cleanMerchant),
+            category = category,
             bank = bankSource
-        )
+        ) to source
     }
 
     private fun extractMerchant(body: String): String? {
@@ -315,56 +338,59 @@ object SmsParser {
         return null
     }
 
-    internal fun guessCategory(lower: String, merchant: String): String {
-        // Credit-card settlement is an internal transfer, never spend — with
-        // or without the word "bill" ("paid for HDFC credit card ending
-        // 1234", synthetic-eval family E). Promo bodies mentioning credit
-        // cards never reach here (SmsBackfill.isPromoBody gates first).
-        if (lower.contains("credit card")) return "Transfers"
-        if (lower.contains("cardbillpay")) return "Transfers"
-        if (lower.contains("infobil") || lower.contains("inft")) return "Transfers"
+    internal fun guessCategory(lower: String, merchant: String): String =
+        guessCategoryWithSource(lower, merchant, lower).first
+
+    /**
+     * Same deterministic category rules as [guessCategory], returning
+     * `(category, source)` so DB v6 provenance records whether the tag came
+     * from a keyword rule, a known-app fingerprint, the 637-entry KB, or fell
+     * back to `Other`.
+     */
+    internal fun guessCategoryWithSource(
+        lower: String,
+        merchant: String,
+        rawBody: String = lower
+    ): Pair<String, String> {
+        if (lower.contains("credit card")) return "Transfers" to "keyword"
+        if (lower.contains("cardbillpay")) return "Transfers" to "keyword"
+        if (lower.contains("infobil") || lower.contains("inft")) return "Transfers" to "keyword"
 
         // Person-to-person
         val m = merchant.lowercase()
-        if (m.matches(Regex("[a-z]+\\.[a-z]+.*")) || m.matches(Regex("\\d{10,}"))) return "Transfers"
-        // Dotted VPA local with digits ("rahul.123@upi"): the legacy pattern
-        // above only covers letters-dot-letters. Scoped to bodies carrying a
-        // "@" so "myntra.com"-style names without a VPA never match.
+        if (m.matches(Regex("[a-z]+\\.[a-z]+.*")) || m.matches(Regex("\\d{10,}"))) return "Transfers" to "keyword"
         if (m.contains(".") && lower.contains("@") && !m.contains(" ") &&
             m.matches(Regex("[a-z0-9._\\-]+"))
-        ) return "Transfers"
-        // Masked mobile ("98XXXXXX10", "98******10"): 10+ chars of digits +
-        // X/* mask with at least 4 visible digits. Card masks ("XXXX1234",
-        // 8 chars) stay below the length floor.
+        ) return "Transfers" to "keyword"
         run {
             val norm = m.replace(Regex("[\\s\\-.]"), "")
             if (norm.length >= 10 && norm.matches(Regex("[\\dXx*]+")) &&
                 norm.count { it.isDigit() } >= 4
-            ) return "Transfers"
+            ) return "Transfers" to "keyword"
         }
-        // Bare "auto" used to match "auto-debited"/"autopay" and misfiled
-        // every auto-debit as Transport (synthetic-eval family A). Only an
-        // exact "AUTO" merchant or explicit rickshaw phrasing counts now.
         if (m.trim() == "auto" || lower.contains("autorickshaw") ||
             lower.contains("auto-rickshaw") || lower.contains("auto ride") ||
             lower.contains("auto fare")
-        ) return "Transport"
+        ) return "Transport" to "keyword"
         fun has(vararg words: String) = words.any { lower.contains(it) || m.contains(it) }
-        return when {
-            has("swiggy", "zomato", "restaurant", "hotel", "food", "dominos", "pizza", "cafe", "canteen", "dhaba") -> "Food & Drink"
-            has("uber", "ola", "rapido", "fuel", "petrol", "diesel", "metro", "bus", "train", "irctc", "parking", "toll", "flight", "indigo", "spicejet", "blusmart") -> "Transport"
-            has("rent") -> "Rent & Home"
-            has("electricity", "bijli", "water", "gas bill", "broadband", "jio", "airtel", "vi recharge", "recharge", "maintenance", "dth", "dish", "tata sky", "netflix", "spotify", "prime", "hotstar", "subscription") -> "Bills & Utilities"
-            has("apollo", "pharmacy", "medplus", "hospital", "clinic", "doctor", "lab", "diagnostic", "netmeds", "pharmeasy") -> "Health"
-            has("bigbasket", "blinkit", "zepto", "dmart", "grocery", "supermarket", "kirana", "milk", "vegetable", "atta") -> "Groceries"
-            has("wakefit", "amazon", "flipkart", "myntra", "shopping", "mall", "decathlon", "shop", "bookmyshow", "pvr", "inox", "movie", "game", "entertainment") -> "Shopping"
-            // The merchant knowledge base fills what the keyword lists above miss
-            // -- state electricity boards, telecom/DTH operators, couriers,
-            // schools. Consulted LAST on purpose: it can only upgrade a body that
-            // would otherwise be "Other", and can never override a pinned keyword
-            // match or the Transfers rules earlier in this function.
-            else -> SmsMerchantCategories.lookup(lower) ?: "Other"
+        when {
+            has("swiggy", "zomato", "restaurant", "hotel", "food", "dominos", "pizza", "cafe", "canteen", "dhaba") -> return "Food & Drink" to "keyword"
+            has("uber", "ola", "rapido", "fuel", "petrol", "diesel", "metro", "bus", "train", "irctc", "parking", "toll", "flight", "indigo", "spicejet", "blusmart") -> return "Transport" to "keyword"
+            has("rent") -> return "Rent & Home" to "keyword"
+            has("electricity", "bijli", "water", "gas bill", "broadband", "jio", "airtel", "vi recharge", "recharge", "maintenance", "dth", "dish", "tata sky", "netflix", "spotify", "prime", "hotstar", "subscription") -> return "Bills & Utilities" to "keyword"
+            has("apollo", "pharmacy", "medplus", "hospital", "clinic", "doctor", "lab", "diagnostic", "netmeds", "pharmeasy") -> return "Health" to "keyword"
+            has("bigbasket", "blinkit", "zepto", "dmart", "grocery", "supermarket", "kirana", "milk", "vegetable", "atta") -> return "Groceries" to "keyword"
+            has("wakefit", "amazon", "flipkart", "myntra", "shopping", "mall", "decathlon", "shop", "bookmyshow", "pvr", "inox", "movie", "game", "entertainment") -> return "Shopping" to "keyword"
         }
+        // Known-app fingerprint hint (wired safely below pinned keywords & Transfers guards).
+        detectAppFingerprint(rawBody)?.let { fp ->
+            return fp.categoryHint to "fingerprint"
+        }
+        // 637-entry merchant knowledge base.
+        SmsMerchantCategories.lookup(lower)?.let { kbCat ->
+            return kbCat to "kb"
+        }
+        return "Other" to "other"
     }
 
     // =======================================================================

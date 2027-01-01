@@ -53,9 +53,50 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+/**
+ * DB v6: adds classification provenance, confidence, immutable prediction,
+ * transaction-type, validation flags/score columns on `transactions` plus the
+ * append-only `classification_feedback` table for real on-device P/R/F1
+ * evaluation and local active learning.
+ *
+ * Every column has an explicit NOT NULL + DEFAULT literal matching the
+ * `@ColumnInfo(defaultValue = ...)` annotations on [Transaction].
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN classificationSource TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN classificationConfidence REAL NOT NULL DEFAULT 0.0")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN predictedCategory TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN predictedTxnType TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN validationFlags TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN validationScore REAL NOT NULL DEFAULT 1.0")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS classification_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                txId INTEGER NOT NULL,
+                predictedCategory TEXT NOT NULL,
+                finalCategory TEXT NOT NULL,
+                predictedSource TEXT NOT NULL,
+                predictedConfidence REAL NOT NULL,
+                corrected INTEGER NOT NULL,
+                smsSender TEXT NOT NULL,
+                timestamp INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+}
+
 @Database(
-    entities = [Transaction::class, Budget::class, SplitBill::class, SplitShare::class],
-    version = 5,
+    entities = [
+        Transaction::class,
+        Budget::class,
+        SplitBill::class,
+        SplitShare::class,
+        ClassificationFeedback::class
+    ],
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -72,7 +113,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "expenses.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     // Deliberately NO fallbackToDestructiveMigration (item 8/12):
                     // a missing migration path must fail loudly, never silently
                     // wipe user transactions. Downgrades likewise recreate nothing.
