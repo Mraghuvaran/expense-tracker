@@ -15,12 +15,13 @@ Minimalist Expenses (`com.minimalist.expenses`) is an offline-first personal fin
 | Permission | Purpose |
 | :--- | :--- |
 | **Read / Receive SMS (`READ_SMS`, `RECEIVE_SMS`)** | Core feature: scans bank/transaction alerts locally on-device to record expenses and income automatically. Non-transactional personal messages are ignored and never uploaded or stored externally. |
-| **Internet** *(optional)* | Used only if you explicitly choose to download the optional on-device AI model file. No transaction or SMS data is ever transmitted. |
+| **Internet** *(optional)* | Used only if you explicitly choose to download an optional on-device AI model (`THX-01 v2` INT8 ONNX or GGUF fallback, SHA-256 verified) from Hugging Face. No transaction or SMS data is ever transmitted. |
 
 ## Local Storage & Security
 
-- All transactions, categories, budgets, and settings are stored in a local SQLite (Room) database on your device.
-- Backups are exported locally only when you initiate an export.
+- All transactions, categories, budgets, split bills, source bank SMS snippets (`smsBody`, stored locally for deterministic re-parsing and redacted review previews), and the append-only classification feedback log (`classification_feedback`, used for local P/R/F1 accuracy diagnostics) stay exclusively in a local SQLite (Room) database on your device.
+- Backups and redacted JSONL feedback exports are created locally only when you explicitly initiate them.
+- Auto-backup rules exclude the local database and WorkManager payloads.
 
 ## Data Deletion
 

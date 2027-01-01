@@ -2605,9 +2605,12 @@ private fun AiParsingSection(viewModel: ExpenseViewModel) {
     val softInk = risoSoftInkColor()
     var aiReady by remember { mutableStateOf(false) }
     var thxReady by remember { mutableStateOf(false) }
-    LaunchedEffect(aiDl) {
+    var modelMb by remember { mutableStateOf(0L) }
+    var deletedTick by remember { mutableStateOf(0) }
+    LaunchedEffect(aiDl, deletedTick) {
         thxReady = withContext(Dispatchers.IO) { ModelManager.hasThxModel(context) }
         aiReady = thxReady || withContext(Dispatchers.IO) { ModelManager.isDownloaded(context) }
+        modelMb = withContext(Dispatchers.IO) { ModelManager.totalModelBytes(context) / 1_048_576L }
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -2676,6 +2679,21 @@ private fun AiParsingSection(viewModel: ExpenseViewModel) {
                             style = risoLabelStyle(MaterialTheme.colorScheme.error)
                         )
                     }
+                }
+            }
+        } else if (aiReady && modelMb > 0L) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = { viewModel.deleteAiModels { deletedTick++ } },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        "DELETE MODEL ($modelMb MB)",
+                        style = risoLabelStyle(MaterialTheme.colorScheme.error)
+                    )
                 }
             }
         }

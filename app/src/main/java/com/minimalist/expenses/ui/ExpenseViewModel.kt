@@ -384,6 +384,19 @@ class ExpenseViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) { ModelManager.delete(getApplication()) }
     }
 
+    /** Deletes downloaded on-device AI models (THX-01 v2 + GGUF) and disables AI parsing. */
+    fun deleteAiModels(onDone: () -> Unit = {}) {
+        viewModelScope.launch(Dispatchers.IO) {
+            com.minimalist.expenses.ai.ModelSmsParser.endSession()
+            ModelManager.delete(getApplication())
+            prefs.setAiParsingEnabled(false)
+            withContext(Dispatchers.Main) {
+                toast("On-device AI model deleted")
+                onDone()
+            }
+        }
+    }
+
     // ---- v2: split & settle ----
 
     val bills: StateFlow<List<SplitBill>> = repo.allBills()

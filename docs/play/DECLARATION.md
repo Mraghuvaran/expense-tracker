@@ -14,7 +14,10 @@
   - Backfill only queries `content://sms/inbox` during a user-initiated scan.
   - `isBankSender()` allowlist skips personal chats; OTP/verification messages
     are excluded by skip-words AND never reach the AI path (`abstains()`).
-  - No raw SMS bodies are persisted (only derived merchant/amount/category);
+  - Source bank SMS bodies (`smsBody`) are stored **locally on-device only**
+    for deterministic in-place re-parsing and redacted review previews; they
+    never leave the device. Classification confirmations/corrections are logged
+    locally in `classification_feedback` for on-device accuracy metrics.
     WorkManager payloads and DB/prefs are excluded from auto-backup.
 - Demo video: `declaration-demo.mp4` (this folder) — onboarding → SMS consent
   → inbox scan → imported entries on Home. Re-record on every release that
@@ -24,11 +27,11 @@
 
 | Question | Answer |
 |---|---|
-| SMS collected? | Yes — bank senders only, user-initiated + consented receiver |
-| Financial info? | Yes — derived transaction amounts/categories (on-device) |
+| SMS collected? | Yes — bank senders only, user-initiated + consented receiver (on-device only) |
+| Financial info? | Yes — derived transaction amounts/categories + local feedback log (on-device) |
 | Location/contacts/photos? | No |
 | Data shared with third parties? | No |
-| Data uploaded anywhere? | No — on-device only. Sole network use: optional on-device-model download from HuggingFace (user-initiated) |
+| Data uploaded anywhere? | No — on-device only. Sole network use: optional SHA-256-verified on-device decision model download (`THX-01 v2` ONNX / GGUF) from Hugging Face (user-initiated) |
 | Encrypted in transit? | N/A (no app data leaves device); model download over HTTPS |
 | Data deletion? | In-app: restore-overwrite, per-entry delete; uninstall wipes all |
 

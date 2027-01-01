@@ -5,7 +5,7 @@ re-verified against the vendored skill, and the product/architecture sections de
 code actually does today (September 2026).
 
 On-device Android expense tracker. SMS + AI auto-categorization, Room DB, Jetpack Compose UI.
-Package `com.minimalist.expenses` · minSdk 29 · targetSdk 35 · versionCode 2 / versionName 2.0.
+Package `com.minimalist.expenses` · minSdk 29 · targetSdk 35 · versionCode 3 / versionName 3.0.
 DB version 6 (explicit `MIGRATION_2_3` + `MIGRATION_3_4` + `MIGRATION_4_5` + `MIGRATION_5_6`; no destructive fallback — a missing
 migration path fails loudly instead of wiping rows).
 

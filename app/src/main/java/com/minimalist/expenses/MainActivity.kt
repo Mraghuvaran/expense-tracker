@@ -1,5 +1,6 @@
 package com.minimalist.expenses
 
+import android.content.ComponentCallbacks2
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,11 +12,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import com.minimalist.expenses.ai.ModelSmsParser
 import com.minimalist.expenses.ui.ExpenseRoot
 import com.minimalist.expenses.ui.ExpenseTheme
 import com.minimalist.expenses.ui.ExpenseViewModel
-import com.minimalist.expenses.ui.LocalFeedbackConfig
 import com.minimalist.expenses.ui.FeedbackConfig
+import com.minimalist.expenses.ui.LocalFeedbackConfig
 
 class MainActivity : ComponentActivity() {
 
@@ -45,5 +47,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            ModelSmsParser.endSession()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        ModelSmsParser.endSession()
     }
 }

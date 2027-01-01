@@ -10,9 +10,14 @@
 -keep class com.minimalist.expenses.data.Budget { *; }
 -keep class com.minimalist.expenses.data.SplitBill { *; }
 -keep class com.minimalist.expenses.data.SplitShare { *; }
+-keep class com.minimalist.expenses.data.ClassificationFeedback { *; }
 -keep class com.minimalist.expenses.data.CategoryTotal { *; }
 -keep class com.minimalist.expenses.data.SmsKeyRow { *; }
 -keep class com.minimalist.expenses.data.BillWithShares { *; }
+
+# --- ONNX Runtime Android (THX-01 v2 decision model JNI/native classes) ---
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
 
 # --- JNI bridge: native method names/signatures must survive for dlsym ---
 # (libexpensellama.so calls Java_com_minimalist_expenses_ai_LlamaBridge_*).

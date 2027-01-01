@@ -938,7 +938,7 @@ fun ConfettiBurst(
         )
     }
     LaunchedEffect(triggerKey) {
-        if (triggerKey == null || triggerKey == 0) return@LaunchedEffect
+        if (triggerKey == 0 || triggerKey == false) return@LaunchedEffect
         progress.snapTo(0f)
         progress.animateTo(1f, animationSpec = tween(720, easing = FastOutSlowInEasing))
     }

@@ -22,11 +22,22 @@ September 2026.
   the `androidx.profileinstaller` dependency, and Jetifier in `gradle.properties` (the plugin was
   applied but never configured).
 
-## On-device model
+## On-device models
 
-- Bank-tuned `functiongemma-270m-bank-sms-parser-Q4_K_M.gguf` (downloaded on demand by
-  `ModelManager`). The superseded `functiongemma-270m-it-Q4_K_M.gguf` is deleted on sight by
-  `ModelManager.deleteLegacy`.
+- **Primary (default download):** `thx01-v2-int8.onnx` + `thx_tokenizer.bin` (~317 MB combined,
+  SHA-256 verified in `ModelManager.kt`, hosted at `varanraghu/thx01-indian-sms`). Non-autoregressive
+  3-task decision model (`direction` + 9-category + `payment_mode`, OOD Real-30: `100%` dir /
+  `0%` FPR / `96%` mode / `88.24%` 9-cat). Runs via `onnxruntime-android:1.20.0` with cached
+  `OrtSession`, released in `MainActivity.onTrimMemory`/`onLowMemory`.
+- **GGUF fallback (llama.cpp):** `sms-classifier-v1-Q4_K_M.gguf` (custom Kaggle LoRA) or legacy
+  `functiongemma-270m-bank-sms-parser-Q4_K_M.gguf`. The superseded `functiongemma-270m-it-Q4_K_M.gguf`
+  is deleted on sight by `ModelManager.deleteLegacy`.
+- Users can reclaim disk space anytime via **More → AI parsing → DELETE MODEL**.
+
+## Release version
+
+- `versionCode = 3` / `versionName = "3.0"` · Room DB v6 (`MIGRATION_2_3` → `3_4` → `4_5` → `5_6`,
+  no destructive fallback).
 
 ## Tests
 

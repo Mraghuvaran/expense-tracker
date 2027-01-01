@@ -41,9 +41,13 @@ object ModelManager {
     const val THX_MODEL_URL =
         "https://huggingface.co/varanraghu/thx01-indian-sms/resolve/main/thx01-v2-int8.onnx"
     const val THX_MODEL_NAME = "thx01-v2-int8.onnx"
+    const val THX_MODEL_SHA256 =
+        "8413c49a50601270782cfd5de500829d44e0b04789e4d96f8328ad17afc3f4ef"
     const val THX_TOKENIZER_URL =
         "https://huggingface.co/varanraghu/thx01-indian-sms/resolve/main/thx_tokenizer.bin"
     const val THX_TOKENIZER_NAME = "thx_tokenizer.bin"
+    const val THX_TOKENIZER_SHA256 =
+        "08c8e2c7a366ceb3fa392f589c3a2860dc0b79a5407e0a2f47c567b90736e73b"
 
     fun thxModelFile(context: Context): File =
         File(File(context.filesDir, "models").apply { mkdirs() }, THX_MODEL_NAME)
@@ -57,20 +61,22 @@ object ModelManager {
         return m.exists() && m.length() > MIN_BYTES && t.exists() && t.length() > 1_000_000L
     }
 
-    /** Downloads THX-01 v2 INT8 ONNX + THXT tokenizer atomically into `filesDir/models/`. */
+    /** Downloads THX-01 v2 INT8 ONNX + THXT tokenizer atomically with SHA-256 verification. */
     suspend fun downloadThx(
         context: Context,
         onProgress: (downloaded: Long, total: Long) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
-        val tokOk = downloadFile(THX_TOKENIZER_URL, thxTokenizerFile(context), minBytes = 1_000_000L) { _, _ -> }
+        val tokFile = thxTokenizerFile(context)
+        val tokOk = downloadFile(THX_TOKENIZER_URL, tokFile, minBytes = 1_000_000L, expectedSha256 = THX_TOKENIZER_SHA256) { _, _ -> }
         if (!tokOk) return@withContext false
-        downloadFile(THX_MODEL_URL, thxModelFile(context), minBytes = MIN_BYTES, onProgress = onProgress)
+        downloadFile(THX_MODEL_URL, thxModelFile(context), minBytes = MIN_BYTES, expectedSha256 = THX_MODEL_SHA256, onProgress = onProgress)
     }
 
     private suspend fun downloadFile(
         urlStr: String,
         dest: File,
         minBytes: Long,
+        expectedSha256: String? = null,
         onProgress: (downloaded: Long, total: Long) -> Unit
     ): Boolean = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
@@ -109,6 +115,14 @@ object ModelManager {
             if (tmp.length() < minBytes) {
                 tmp.delete()
                 return@withContext false
+            }
+            if (expectedSha256 != null) {
+                val actual = sha256Of(tmp)
+                if (!expectedSha256.equals(actual, ignoreCase = true)) {
+                    Log.e("Expenses", "sha256 mismatch for ${dest.name}: expected=$expectedSha256 actual=$actual")
+                    tmp.delete()
+                    return@withContext false
+                }
             }
             if (dest.exists()) dest.delete()
             if (!tmp.renameTo(dest)) {
@@ -263,9 +277,29 @@ object ModelManager {
         }
     }
 
+    /** Deletes THX-01 v2 ONNX + tokenizer files and temp artifacts. */
+    fun deleteThx(context: Context) {
+        val dir = File(context.filesDir, "models")
+        File(dir, THX_MODEL_NAME).delete()
+        File(dir, "$THX_MODEL_NAME.tmp").delete()
+        File(dir, THX_TOKENIZER_NAME).delete()
+        File(dir, "$THX_TOKENIZER_NAME.tmp").delete()
+    }
+
+    /** Total bytes held by downloaded on-device AI models (THX-01 v2 + GGUF). */
+    fun totalModelBytes(context: Context): Long {
+        val dir = File(context.filesDir, "models")
+        return listOf(THX_MODEL_NAME, THX_TOKENIZER_NAME, MODEL_NAME, TUNED_MODEL_NAME)
+            .sumOf { File(dir, it).takeIf { f -> f.exists() }?.length() ?: 0L }
+    }
+
     fun delete(context: Context) {
-        File(File(context.filesDir, "models"), MODEL_NAME).delete()
-        File(File(context.filesDir, "models"), "$MODEL_NAME.tmp").delete()
+        val dir = File(context.filesDir, "models")
+        File(dir, MODEL_NAME).delete()
+        File(dir, "$MODEL_NAME.tmp").delete()
+        File(dir, TUNED_MODEL_NAME).delete()
+        File(dir, "$TUNED_MODEL_NAME.tmp").delete()
+        deleteThx(context)
         deleteLegacy(context)
     }
 }
