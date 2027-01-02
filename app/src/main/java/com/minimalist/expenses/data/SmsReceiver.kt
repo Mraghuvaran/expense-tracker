@@ -29,7 +29,7 @@ class SmsReceiver : BroadcastReceiver() {
                 val detailed = SmsParser.parseDetailed(body, sender)
                 val parsed = detailed?.parsed
                 if (parsed == null && prefs.aiParsingEnabled.first() && SmsParser.abstains(body, sender)) {
-                    if (ModelManager.isDownloaded(appContext)) {
+                    if (ModelManager.hasThxModel(appContext) || ModelManager.isDownloaded(appContext)) {
                         AiParseWorker.enqueue(appContext, sender, body)
                         Log.i("Expenses", "sms queued for ai parse")
                     }
