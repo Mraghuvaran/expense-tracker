@@ -44,6 +44,8 @@ void unload_cached_locked() {
     }
 }
 
+long long now_ms();
+
 llama_model* ensure_model_locked(const std::string& path) {
     if (g_cached_model != nullptr && g_cached_path == path) {
         return g_cached_model;
