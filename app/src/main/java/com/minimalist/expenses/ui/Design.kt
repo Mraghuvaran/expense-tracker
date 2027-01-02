@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -208,11 +209,202 @@ fun categoryIcon(name: String): Int = when (name) {
     else -> R.drawable.ic_sig_other
 }
 
+/** Distinctive vector-free brand badge for Indian merchants & apps. */
+data class BrandBadge(
+    val mark: String,
+    val bg: Color,
+    val fg: Color
+)
+
+private fun brandFgFor(bg: Color): Color {
+    val lum = 0.2126f * bg.red + 0.7152f * bg.green + 0.0722f * bg.blue
+    return if (lum > 0.42f) RisoInk else Color.White
+}
+
+/** Matches well-known Indian merchants/apps to their iconic color + monogram stamp. */
+fun brandBadgeFor(merchant: String): BrandBadge? {
+    val m = merchant.lowercase()
+    if (m.isBlank()) return null
+    val match: Pair<String, Long>? = when {
+        "swiggy" in m && "instamart" in m -> "IM" to 0xFFFC8019
+        "swiggy" in m -> "S" to 0xFFFC8019
+        "zomato" in m -> "Z" to 0xFFE23744
+        "blinkit" in m -> "B" to 0xFFF8CB46
+        "zepto" in m -> "Z" to 0xFF7C3AED
+        "bigbasket" in m -> "bb" to 0xFF689F38
+        "dmart" in m -> "D" to 0xFF008C45
+        "jiomart" in m -> "JM" to 0xFF0078AD
+        "dominos" in m -> "D" to 0xFF006491
+        "mcdonald" in m -> "M" to 0xFFFFC72C
+        "starbucks" in m -> "S" to 0xFF00704A
+        "chaayos" in m -> "C" to 0xFF2E7D32
+        "kfc" in m -> "K" to 0xFFE4002B
+        "uber" in m -> "U" to 0xFF1A1A1A
+        "ola" in m && "chocolate" !in m -> "O" to 0xFF16A34A
+        "rapido" in m -> "R" to 0xFFF9C935
+        "blusmart" in m -> "BS" to 0xFF00A3C4
+        "irctc" in m -> "IR" to 0xFF213D77
+        "indigo" in m -> "6E" to 0xFF1A237E
+        "fastag" in m -> "FT" to 0xFFF57C00
+        "metro" in m -> "M" to 0xFF1565C0
+        "shell" in m -> "SH" to 0xFFDD1D21
+        "amazon" in m && "prime" in m -> "PV" to 0xFF00A8E1
+        "prime video" in m -> "PV" to 0xFF00A8E1
+        "amazon" in m -> "a" to 0xFFFF9900
+        "flipkart" in m -> "F" to 0xFF2874F0
+        "myntra" in m -> "M" to 0xFFFF3F6C
+        "ajio" in m -> "AJ" to 0xFF2C4152
+        "nykaa" in m -> "N" to 0xFFFC2779
+        "meesho" in m -> "M" to 0xFF9F2089
+        "croma" in m -> "C" to 0xFF00A99D
+        "decathlon" in m -> "D" to 0xFF0082C3
+        "wakefit" in m -> "W" to 0xFF5B21B6
+        "bookmyshow" in m -> "B" to 0xFFF84464
+        "pvr" in m || "inox" in m -> "P" to 0xFFFFB300
+        "netflix" in m -> "N" to 0xFFE50914
+        "spotify" in m -> "S" to 0xFF1DB954
+        "hotstar" in m -> "H" to 0xFF0C2B6E
+        "jio" in m -> "J" to 0xFF0A2885
+        "airtel" in m -> "A" to 0xFFE40000
+        "apollo" in m -> "A" to 0xFF007E7E
+        "pharmeasy" in m -> "PE" to 0xFF10847E
+        "netmeds" in m -> "N" to 0xFF24AEB1
+        "1mg" in m -> "1M" to 0xFFFF6F61
+        "practo" in m -> "P" to 0xFF28328C
+        "paytm" in m -> "P" to 0xFF00BAF2
+        "phonepe" in m -> "Pe" to 0xFF5F259F
+        "gpay" in m || "google pay" in m -> "G" to 0xFF4285F4
+        "cred" in m -> "C" to 0xFF222222
+        "hdfc" in m && "card" in m -> "H" to 0xFF004C8F
+        "icici" in m && "card" in m -> "I" to 0xFFB02A30
+        "sbi" in m && "card" in m -> "S" to 0xFF22409A
+        "axis" in m && "card" in m -> "A" to 0xFF97144D
+        "kotak" in m && "card" in m -> "K" to 0xFFED1C24
+        else -> null
+    } ?: return null
+    val bg = Color(match!!.second)
+    return BrandBadge(mark = match.first, bg = bg, fg = brandFgFor(bg))
+}
+
+private val appIconCache = java.util.concurrent.ConcurrentHashMap<String, androidx.compose.ui.graphics.ImageBitmap?>()
+private val missingAppIconSentinel by lazy { androidx.compose.ui.graphics.ImageBitmap(1, 1) }
+
+/** Maps Indian merchant keywords to their official Android package name. */
+fun brandPackageFor(merchant: String): String? {
+    val m = merchant.lowercase()
+    return when {
+        "swiggy" in m -> "in.swiggy.android"
+        "zomato" in m -> "com.application.zomato"
+        "blinkit" in m -> "com.grofers.customerapp"
+        "zepto" in m -> "com.zeptoconsumerapp"
+        "bigbasket" in m -> "com.bigbasket.mobileapp"
+        "dmart" in m -> "in.dmart"
+        "jiomart" in m -> "com.jpl.jiomart"
+        "uber" in m -> "com.ubercab"
+        "ola" in m && "chocolate" !in m -> "com.olacabs.customer"
+        "rapido" in m -> "com.rapido.passenger"
+        "irctc" in m -> "cris.org.in.prs.ima"
+        "indigo" in m -> "in.goindigo.android"
+        "prime video" in m || ("amazon" in m && "prime" in m) -> "com.amazon.avod.thirdpartyclient"
+        "amazon" in m -> "in.amazon.mShop.android.shopping"
+        "flipkart" in m -> "com.flipkart.android"
+        "myntra" in m -> "com.myntra.android"
+        "ajio" in m -> "com.ril.ajio"
+        "nykaa" in m -> "com.fsn.nykaa"
+        "meesho" in m -> "com.meesho.supply"
+        "bookmyshow" in m -> "com.bt.bms"
+        "netflix" in m -> "com.netflix.mediaclient"
+        "spotify" in m -> "com.spotify.music"
+        "hotstar" in m -> "in.startv.hotstar"
+        "jio" in m -> "com.jio.myjio"
+        "airtel" in m -> "com.myairtelapp"
+        "apollo" in m -> "com.apollo.patientapp"
+        "phonepe" in m -> "com.phonepe.app"
+        "paytm" in m -> "net.one97.paytm"
+        "gpay" in m || "google pay" in m -> "com.google.android.apps.nbu.paisa.user"
+        "cred" in m -> "com.dreamplug.androidapp"
+        else -> null
+    }
+}
+
+@Composable
+private fun rememberInstalledAppIcon(packageName: String?): androidx.compose.ui.graphics.ImageBitmap? {
+    if (packageName == null) return null
+    val context = androidx.compose.ui.platform.LocalContext.current
+    return remember(packageName) {
+        val cached = appIconCache[packageName]
+        if (cached != null) {
+            if (cached === missingAppIconSentinel) null else cached
+        } else {
+            val loaded = try {
+                val drawable = context.packageManager.getApplicationIcon(packageName)
+                val sizePx = 128
+                val bmp = android.graphics.Bitmap.createBitmap(sizePx, sizePx, android.graphics.Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(bmp)
+                drawable.setBounds(0, 0, sizePx, sizePx)
+                drawable.draw(canvas)
+                bmp.asImageBitmap()
+            } catch (_: Exception) {
+                null
+            }
+            appIconCache[packageName] = loaded ?: missingAppIconSentinel
+            loaded
+        }
+    }
+}
+
 /**
- * Merchant tile adhering to Riso 4dp squircle stamp styling with ink accent.
+ * Merchant tile adhering to Riso 4dp squircle stamp styling.
+ * Priority: real installed app icon (via PackageManager) -> brand monogram
+ * stamp (50+ Indian brands) -> category signature icon.
  */
 @Composable
-fun MerchantTile(category: String, sizeDp: Int = 40) {
+fun MerchantTile(category: String, sizeDp: Int = 40, merchantName: String = "") {
+    val pkg = remember(merchantName) { brandPackageFor(merchantName) }
+    val appIcon = rememberInstalledAppIcon(pkg)
+    val stroke = risoStrokeColor()
+    if (appIcon != null) {
+        Box(
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CornerRisoChip)
+                .border(1.5.dp, stroke.copy(alpha = 0.7f), CornerRisoChip)
+        ) {
+            androidx.compose.foundation.Image(
+                bitmap = appIcon,
+                contentDescription = merchantName.ifBlank { category },
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(sizeDp.dp)
+            )
+        }
+        return
+    }
+    val brand = remember(merchantName) { brandBadgeFor(merchantName) }
+    if (brand != null) {
+        Box(
+            modifier = Modifier
+                .size(sizeDp.dp)
+                .clip(CornerRisoChip)
+                .background(brand.bg)
+                .border(1.5.dp, stroke.copy(alpha = 0.7f), CornerRisoChip),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                brand.mark,
+                color = brand.fg,
+                fontSize = when {
+                    brand.mark.length >= 2 && sizeDp >= 48 -> 16.sp
+                    brand.mark.length >= 2 -> 13.sp
+                    sizeDp >= 48 -> 20.sp
+                    else -> 17.sp
+                },
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                style = TextStyle(fontFamily = DisplayFontFamily, letterSpacing = (-0.02).em)
+            )
+        }
+        return
+    }
     val c = categoryColor(category)
     val icon = categoryIcon(category)
     Box(

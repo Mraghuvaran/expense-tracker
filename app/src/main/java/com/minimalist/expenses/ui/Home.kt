@@ -2265,7 +2265,7 @@ private fun FeedRow(tx: Transaction, onConfirm: () -> Unit) {
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MerchantTile(category = tx.category, sizeDp = 40)
+        MerchantTile(category = tx.category, sizeDp = 40, merchantName = tx.shortTitle())
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -496,7 +496,7 @@ private fun ReviewCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MerchantTile(category = tx.category, sizeDp = 48)
+                MerchantTile(category = tx.category, sizeDp = 48, merchantName = tx.shortTitle())
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

@@ -595,7 +595,7 @@ fun InsightsScreen(
                                         .padding(vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    MerchantTile(category = tx.category, sizeDp = 34)
+                                    MerchantTile(category = tx.category, sizeDp = 34, merchantName = tx.shortTitle())
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(

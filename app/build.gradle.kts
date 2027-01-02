@@ -71,6 +71,12 @@ android {
     buildFeatures {
         compose = true
     }
+    packaging {
+        jniLibs {
+            // Required for 16 KB page-size alignment on Android 15+ devices.
+            useLegacyPackaging = false
+        }
+    }
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
